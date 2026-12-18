@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing_extensions import Literal
 
-import httpx
-import respx
+import httpx2
 import pytest
 
 from landingai_ade import LandingAIADE
 from landingai_ade.resources.v2 import V2Resource
+
+from .mock_api import MockAPI
 
 APIKEY = "My Apikey"
 
@@ -64,11 +65,10 @@ def test_v2_attribute_exists() -> None:
     assert isinstance(c.v2, V2Resource)
 
 
-@respx.mock
-def test_v2_subclient_routes_to_v2_host() -> None:
+def test_v2_subclient_routes_to_v2_host(mock_api: MockAPI) -> None:
     c = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/ground").mock(
-        return_value=httpx.Response(200, json={"grounding": {}, "metadata": {"job_id": "g", "duration_ms": 1}})
+    route = mock_api.post("https://api.ade.landing.ai/v2/ground").mock(
+        return_value=httpx2.Response(200, json={"grounding": {}, "metadata": {"job_id": "g", "duration_ms": 1}})
     )
     c.v2.ground(extraction_metadata={}, structure={"type": "document", "children": []})
     assert route.called

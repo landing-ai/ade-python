@@ -1,4 +1,4 @@
-#!/usr/bin/env -S rye run python
+#!/usr/bin/env -S uv run python
 """Manual smoke test for the V2 (`client.v2`) endpoints against a live environment.
 
 This drives every V2 surface end-to-end so you can confirm auth, routing, and the

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from typing import Union, Iterable, Optional
 from typing_extensions import Required, TypedDict
 
 from .._types import FileTypes
@@ -9,7 +9,7 @@ __all__ = ["ClientClassifyParams", "Class"]
 
 
 class ClientClassifyParams(TypedDict, total=False):
-    classes: Required[Iterable[Class]]
+    classes: Required[Union[str, Iterable[Class]]]
     """The possible classes that can be assigned to pages in the document.
 
     Each entry is an object with a `class` name and an optional `description`. Only

@@ -43,6 +43,12 @@ class V2ExtractMetadata(BaseModel):
     range_units: Optional[str] = None
     # URL of the OpenAPI spec covering this API.
     openapi_spec: Optional[str] = None
+    # The name of the input markdown: the uploaded file's name,
+    # `inline_markdown.md` for an inline `markdown` string, or the name taken from
+    # `markdown_url`. `None` under zero data retention.
+    filename: Optional[str] = None
+    # The ID of the organization that sent the request.
+    org_id: Optional[str] = None
 
 
 class V2ExtractResult(BaseModel):

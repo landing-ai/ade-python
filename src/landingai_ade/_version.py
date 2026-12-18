@@ -1,2 +1,2 @@
 __title__ = "landingai_ade"
-__version__ = "1.18.1"
+__version__ = "2.0.0"

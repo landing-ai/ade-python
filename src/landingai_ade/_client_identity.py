@@ -11,7 +11,7 @@ row so SDK traffic is distinguishable from raw API calls:
 The User-Agent grammar is shared with ade-cli (its ``docs/user-agent.md``) and
 parsed by vision-agent-ui's ``parseUserAgent.ts``::
 
-    ade-python/<version> (<os> <arch>) python/<major.minor> httpx/<version>
+    ade-python/<version> (<os> <arch>) python/<major.minor> httpx2/<version>
 
 The parser owns the grammar, not the vocabulary: the leading token identifies
 the product, the parenthesized comment fills os/arch *only* when it is exactly
@@ -30,7 +30,7 @@ import re
 import sys
 import platform
 
-import httpx
+import httpx2
 
 # ``X-Source`` value: the coarse API/CLI/SDK split.
 SOURCE = "sdk"
@@ -96,9 +96,9 @@ def _python_token() -> str:
 
 def _httpx_token() -> str:
     try:
-        return f"httpx/{httpx.__version__}"
+        return f"httpx2/{httpx2.__version__}"
     except Exception:
-        return f"httpx/{_PLACEHOLDER}"
+        return f"httpx2/{_PLACEHOLDER}"
 
 
 def build_user_agent(version: str | None = None) -> str:

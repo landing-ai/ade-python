@@ -8,10 +8,12 @@ from landingai_ade.types.v2 import (
     JobStatus,
     V2ExtractResult,
     V2ParseResponse,
+    V2RecipeRunResult,
     V2BuildSchemaResponse,
 )
 from landingai_ade.resources.v2._normalize import (
     normalize_parse_job,
+    normalize_recipe_job,
     normalize_extract_job,
     normalize_build_schema_job,
 )
@@ -235,3 +237,44 @@ def test_normalize_build_schema_job_smoke() -> None:
     job = normalize_build_schema_job(raw)
     assert job.job_id == "bs-x"
     assert job.status is JobStatus.COMPLETED
+
+
+def test_normalize_recipe_job_iso_and_result() -> None:
+    raw: Dict[str, Any] = {
+        "job_id": "recipe-run-1",
+        "status": "completed",
+        "created_at": "2026-12-15T00:00:00Z",
+        "completed_at": "2026-12-15T00:01:00Z",
+        "result": {"status": "success", "output": {"a": 1}, "review": [], "checks": []},
+    }
+    job = normalize_recipe_job(raw)
+    assert job.status is JobStatus.COMPLETED
+    assert job.created_at == datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
+    assert job.completed_at == datetime(2026, 12, 15, 0, 1, tzinfo=timezone.utc)
+    assert isinstance(job.result, V2RecipeRunResult)
+    assert job.result.status == "success" and job.result.output == {"a": 1}
+    assert job.error is None and job.pending_reason is None
+
+
+def test_normalize_recipe_job_error_object_and_failure_reason() -> None:
+    failed = normalize_recipe_job(
+        {"job_id": "r1", "status": "failed", "error": {"code": "internal_error", "message": "boom"}}
+    )
+    assert failed.status is JobStatus.FAILED
+    assert failed.error is not None and failed.error.code == "internal_error"
+    listed = normalize_recipe_job({"job_id": "r2", "status": "failed", "failure_reason": "bad zip"})
+    assert listed.error is not None and listed.error.message == "bad zip"
+
+
+def test_normalize_recipe_job_cancelled_and_unknown_status() -> None:
+    assert normalize_recipe_job({"job_id": "r1", "status": "cancelled"}).status is JobStatus.CANCELLED
+    assert normalize_recipe_job({"job_id": "r1", "status": "mystery"}).status is JobStatus.PENDING
+
+
+def test_normalize_extract_job_pending_reason() -> None:
+    job = normalize_extract_job({"job_id": "e1", "status": "processing", "pending_reason": "rate_limited"})
+    assert job.pending_reason == "rate_limited"
+    assert (
+        normalize_extract_job({"job_id": "e1", "status": "processing", "pending_reason": None}).pending_reason is None
+    )
+    assert normalize_extract_job({"job_id": "e1", "status": "processing"}).pending_reason is None

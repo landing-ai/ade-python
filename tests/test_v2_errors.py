@@ -1,7 +1,7 @@
 # tests/test_v2_errors.py
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 from landingai_ade._exceptions import APIStatusError
@@ -14,8 +14,8 @@ from landingai_ade.lib.v2_errors import (
 
 
 def _status_error(code: int) -> APIStatusError:
-    request = httpx.Request("POST", "https://api.ade.landing.ai/v2/extract")
-    response = httpx.Response(code, request=request)
+    request = httpx2.Request("POST", "https://api.ade.landing.ai/v2/extract")
+    response = httpx2.Response(code, request=request)
     return APIStatusError("err", response=response, body=None)
 
 

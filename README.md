@@ -11,7 +11,7 @@
 # Agentic Document Extraction Python Library
 
 [![PyPI version](https://img.shields.io/pypi/v/landingai-ade.svg?label=pypi%20\(stable\))](https://pypi.org/project/landingai-ade/)
-![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 [![License](https://img.shields.io/pypi/l/landingai-ade)](https://pypi.org/project/landingai-ade/)
 
 **[Docs](https://docs.landing.ai) · [Playground](https://ade.landing.ai) · [LandingAI](https://landing.ai)**
@@ -241,25 +241,6 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For higher concurrency, you can use `aiohttp` as the HTTP backend instead of the default `httpx`:
-
-```sh
-pip install landingai-ade[aiohttp]
-```
-
-```python
-import asyncio
-from landingai_ade import AsyncLandingAIADE, DefaultAioHttpClient
-
-
-async def main() -> None:
-    async with AsyncLandingAIADE(http_client=DefaultAioHttpClient()) as client:
-        ...  # same usage as the example above
-
-
-asyncio.run(main())
-```
-
 ## Environments
 
 The `environment` argument selects the region. Set it in code or with the `LANDINGAI_ADE_ENVIRONMENT` environment variable.
@@ -361,7 +342,7 @@ client.with_options(max_retries=5).v2.parse(...)  # per-request
 
 ### Timeouts
 
-Requests time out after 8 minutes by default. Configure with `timeout` (a float or an [`httpx.Timeout`](https://www.python-httpx.org/advanced/timeouts/#fine-tuning-the-configuration)):
+Requests time out after 8 minutes by default. Configure with `timeout` (a float or an [`httpx2.Timeout`](https://pydantic.dev/docs/httpx2/advanced/timeouts/)):
 
 ```python
 client = LandingAIADE(timeout=20.0)  # seconds
@@ -389,7 +370,7 @@ Use `.with_streaming_response` instead (also v1 methods only) to stream the body
 Every request carries two headers that let the platform attribute traffic to this SDK:
 
 - `X-Source: sdk`
-- a structured `User-Agent`, e.g. `ade-python/1.15.0 (Darwin arm64) python/3.12 httpx/0.28.1`
+- a structured `User-Agent`, e.g. `ade-python/1.15.0 (Darwin arm64) python/3.12 httpx2/2.18.1`
 
 You can override either one by passing the same header (using its canonical name) via `default_headers` on the client or `extra_headers` on a call — a caller-supplied value replaces the SDK default. Leave them untouched to keep accurate attribution.
 
@@ -417,21 +398,39 @@ Use `client.get` / `client.post` for undocumented endpoints (client options such
 
 ### Configuring the HTTP client
 
-Override the [httpx client](https://www.python-httpx.org/api/#client) for proxies, custom transports, or other advanced behavior:
+The SDK uses [httpx2](https://pydantic.dev/docs/httpx2/), the maintained fork of httpx. Override its client for proxies, custom transports, or other advanced behavior:
 
 ```python
-import httpx
+import httpx2
 from landingai_ade import LandingAIADE, DefaultHttpxClient
 
 client = LandingAIADE(
     http_client=DefaultHttpxClient(
         proxy="http://my.test.proxy.example.com",
-        transport=httpx.HTTPTransport(local_address="0.0.0.0"),
+        transport=httpx2.HTTPTransport(local_address="0.0.0.0"),
     ),
 )
 ```
 
 You can also change it per-request with `client.with_options(http_client=...)`.
+
+A client you pass must be an `httpx2.Client` (or `httpx2.AsyncClient`); an `httpx.Client` from the original httpx package is a different type. httpx2 verifies TLS against the operating system's trust store rather than `certifi`. To use a specific CA bundle, set `SSL_CERT_FILE` or `SSL_CERT_DIR`, or pass `verify=` an `ssl.SSLContext`.
+
+For many concurrent requests, raise the connection limit (default: 100 connections), and optionally enable HTTP/2 (`pip install "httpx2[http2]"`):
+
+```python
+import httpx2
+from landingai_ade import AsyncLandingAIADE, DefaultAsyncHttpxClient
+
+client = AsyncLandingAIADE(
+    http_client=DefaultAsyncHttpxClient(
+        limits=httpx2.Limits(max_connections=500, max_keepalive_connections=100),
+        http2=True,
+    ),
+)
+```
+
+The aiohttp backend has been removed. `DefaultAioHttpClient` still works but is deprecated: it now returns the default async client. Replace `DefaultAioHttpClient()` with `DefaultAsyncHttpxClient()`, and the `[aiohttp]` extra is no longer needed.
 
 ### Managing HTTP resources
 
@@ -470,7 +469,7 @@ print(landingai_ade.__version__)
 
 ## Requirements
 
-Python 3.9 or higher.
+Python 3.11 or higher.
 
 ## Contributing
 

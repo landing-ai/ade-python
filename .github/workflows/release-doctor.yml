@@ -2,6 +2,10 @@ name: Release Doctor
 on:
   workflow_dispatch:
 
+# Read-only by default; a job that needs more asks for it.
+permissions:
+  contents: read
+
 jobs:
   release_doctor:
     name: release doctor
@@ -9,10 +13,10 @@ jobs:
     if: github.repository == 'landing-ai/ade-python'
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Check release environment
         run: |
           bash ./bin/check-release-environment
-        env:
-          PYPI_TOKEN: ${{ secrets.LANDINGAI_ADE_PYPI_TOKEN || secrets.PYPI_TOKEN }}

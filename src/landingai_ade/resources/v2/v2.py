@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Type, Union, Mapping, Optional
 from pathlib import Path
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from ._base import V2ResourceMixin
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .parse import ParseResource, ParseJobsResource, AsyncParseResource, AsyncParseJobsResource
     from .ground import GroundResource, AsyncGroundResource
     from .extract import ExtractResource, ExtractJobsResource, AsyncExtractResource, AsyncExtractJobsResource
+    from .recipes import RecipesJobsResource, AsyncRecipesJobsResource
 
 __all__ = ["V2Resource", "AsyncV2Resource"]
 
@@ -24,7 +25,7 @@ __all__ = ["V2Resource", "AsyncV2Resource"]
 class V2Resource(SyncAPIResource, V2ResourceMixin):
     """Container for the V2 (ADE) surface: ``client.v2.<resource>``.
 
-    ``parse``, ``extract``, and ``ground`` are wired up; each sub-resource
+    ``parse``, ``extract``, ``ground``, and ``recipes_jobs`` are wired up; each sub-resource
     does its own lazy import inside its cached property body -- mirroring
     ``LandingAIADE.parse_jobs`` -- so that this module keeps importing standalone
     regardless of which sub-resources exist yet.
@@ -56,7 +57,7 @@ class V2Resource(SyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ParseResponse:
         """Parse a document synchronously. See ``ParseResource.run`` for full documentation."""
         return self._parse.run(
@@ -99,7 +100,7 @@ class V2Resource(SyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ExtractResult:
         """Extract structured data from markdown synchronously. See ``ExtractResource.run`` for full documentation."""
         return self._extract.run(
@@ -132,7 +133,7 @@ class V2Resource(SyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2GroundResult:
         """Ground extracted fields to document blocks synchronously. See ``GroundResource.run`` for full documentation."""
         return self._ground.run(
@@ -143,6 +144,13 @@ class V2Resource(SyncAPIResource, V2ResourceMixin):
             extra_body=extra_body,
             timeout=timeout,
         )
+
+    @cached_property
+    def recipes_jobs(self) -> RecipesJobsResource:
+        """Run recipes on a case's documents as async jobs. There is no synchronous recipe call."""
+        from .recipes import RecipesJobsResource
+
+        return RecipesJobsResource(self._client)
 
 
 class AsyncV2Resource(AsyncAPIResource, V2ResourceMixin):
@@ -174,7 +182,7 @@ class AsyncV2Resource(AsyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ParseResponse:
         """Async mirror of :meth:`V2Resource.parse`."""
         return await self._parse.run(
@@ -217,7 +225,7 @@ class AsyncV2Resource(AsyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ExtractResult:
         """Async mirror of :meth:`V2Resource.extract`."""
         return await self._extract.run(
@@ -250,7 +258,7 @@ class AsyncV2Resource(AsyncAPIResource, V2ResourceMixin):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2GroundResult:
         """Async mirror of :meth:`V2Resource.ground`."""
         return await self._ground.run(
@@ -261,3 +269,10 @@ class AsyncV2Resource(AsyncAPIResource, V2ResourceMixin):
             extra_body=extra_body,
             timeout=timeout,
         )
+
+    @cached_property
+    def recipes_jobs(self) -> AsyncRecipesJobsResource:
+        """Async mirror of :attr:`V2Resource.recipes_jobs`."""
+        from .recipes import AsyncRecipesJobsResource
+
+        return AsyncRecipesJobsResource(self._client)

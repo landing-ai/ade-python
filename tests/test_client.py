@@ -1,23 +1,19 @@
 from __future__ import annotations
 
-import gc
 import os
-import sys
 import json
 import asyncio
 import inspect
 import dataclasses
-import tracemalloc
 from typing import Any, Union, TypeVar, Callable, Iterable, Iterator, Optional, Coroutine, cast
 from unittest import mock
 from typing_extensions import Literal, AsyncIterator, override
 
-import httpx
+import httpx2
 import pytest
-from respx import MockRouter
 from pydantic import ValidationError
 
-from landingai_ade import LandingAIADE, AsyncLandingAIADE, APIResponseValidationError
+from landingai_ade import LandingAIADE, AsyncLandingAIADE, DefaultAioHttpClient, APIResponseValidationError
 from landingai_ade._types import Omit
 from landingai_ade._utils import asyncify
 from landingai_ade._models import BaseModel, FinalRequestOptions
@@ -34,6 +30,7 @@ from landingai_ade._base_client import (
 )
 
 from .utils import update_env
+from .mock_api import MockAPI
 
 T = TypeVar("T")
 base_url = os.environ.get("TEST_API_BASE_URL", "http://127.0.0.1:4010")
@@ -42,7 +39,7 @@ apikey = "My Apikey"
 
 def _get_params(client: BaseClient[Any, Any]) -> dict[str, str]:
     request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-    url = httpx.URL(request.url)
+    url = httpx2.URL(request.url)
     return dict(url.params)
 
 
@@ -50,25 +47,25 @@ def _low_retry_timeout(*_args: Any, **_kwargs: Any) -> float:
     return 0.1
 
 
-def mirror_request_content(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, content=request.content)
+def mirror_request_content(request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(200, content=request.content)
 
 
-# note: we can't use the httpx.MockTransport class as it consumes the request
+# note: we can't use the httpx2.MockTransport class as it consumes the request
 #       body itself, which means we can't test that the body is read lazily
-class MockTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
+class MockTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
     def __init__(
         self,
-        handler: Callable[[httpx.Request], httpx.Response]
-        | Callable[[httpx.Request], Coroutine[Any, Any, httpx.Response]],
+        handler: Callable[[httpx2.Request], httpx2.Response]
+        | Callable[[httpx2.Request], Coroutine[Any, Any, httpx2.Response]],
     ) -> None:
         self.handler = handler
 
     @override
     def handle_request(
         self,
-        request: httpx.Request,
-    ) -> httpx.Response:
+        request: httpx2.Request,
+    ) -> httpx2.Response:
         assert not inspect.iscoroutinefunction(self.handler), "handler must not be a coroutine function"
         assert inspect.isfunction(self.handler), "handler must be a function"
         return self.handler(request)
@@ -76,8 +73,8 @@ class MockTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
     @override
     async def handle_async_request(
         self,
-        request: httpx.Request,
-    ) -> httpx.Response:
+        request: httpx2.Request,
+    ) -> httpx2.Response:
         assert inspect.iscoroutinefunction(self.handler), "handler must be a coroutine function"
         return await self.handler(request)
 
@@ -103,31 +100,31 @@ async def _make_async_iterator(iterable: Iterable[T], counter: Optional[Counter]
 
 def _get_open_connections(client: LandingAIADE | AsyncLandingAIADE) -> int:
     transport = client._client._transport
-    assert isinstance(transport, httpx.HTTPTransport) or isinstance(transport, httpx.AsyncHTTPTransport)
+    assert isinstance(transport, httpx2.HTTPTransport) or isinstance(transport, httpx2.AsyncHTTPTransport)
 
     pool = transport._pool
     return len(pool._requests)
 
 
 class TestLandingAiade:
-    @pytest.mark.respx(base_url=base_url)
-    def test_raw_response(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_raw_response(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
-        response = client.post("/foo", cast_to=httpx.Response)
+        response = client.post("/foo", cast_to=httpx2.Response)
         assert response.status_code == 200
-        assert isinstance(response, httpx.Response)
+        assert isinstance(response, httpx2.Response)
         assert response.json() == {"foo": "bar"}
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_raw_response_for_binary(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/foo").mock(
-            return_value=httpx.Response(200, headers={"Content-Type": "application/binary"}, content='{"foo": "bar"}')
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_raw_response_for_binary(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/foo").mock(
+            return_value=httpx2.Response(200, headers={"Content-Type": "application/binary"}, content='{"foo": "bar"}')
         )
 
-        response = client.post("/foo", cast_to=httpx.Response)
+        response = client.post("/foo", cast_to=httpx2.Response)
         assert response.status_code == 200
-        assert isinstance(response, httpx.Response)
+        assert isinstance(response, httpx2.Response)
         assert response.json() == {"foo": "bar"}
 
     def test_copy(self, client: LandingAIADE) -> None:
@@ -149,10 +146,10 @@ class TestLandingAiade:
         assert copied.max_retries == 7
 
         # timeout
-        assert isinstance(client.timeout, httpx.Timeout)
+        assert isinstance(client.timeout, httpx2.Timeout)
         copied = client.copy(timeout=None)
         assert copied.timeout is None
-        assert isinstance(client.timeout, httpx.Timeout)
+        assert isinstance(client.timeout, httpx2.Timeout)
 
     def test_copy_default_headers(self) -> None:
         client = LandingAIADE(
@@ -243,129 +240,66 @@ class TestLandingAiade:
             copy_param = copy_signature.parameters.get(name)
             assert copy_param is not None, f"copy() signature is missing the {name} param"
 
-    @pytest.mark.skipif(sys.version_info >= (3, 10), reason="fails because of a memory leak that started from 3.12")
-    def test_copy_build_request(self, client: LandingAIADE) -> None:
-        options = FinalRequestOptions(method="get", url="/foo")
-
-        def build_request(options: FinalRequestOptions) -> None:
-            client_copy = client.copy()
-            client_copy._build_request(options)
-
-        # ensure that the machinery is warmed up before tracing starts.
-        build_request(options)
-        gc.collect()
-
-        tracemalloc.start(1000)
-
-        snapshot_before = tracemalloc.take_snapshot()
-
-        ITERATIONS = 10
-        for _ in range(ITERATIONS):
-            build_request(options)
-
-        gc.collect()
-        snapshot_after = tracemalloc.take_snapshot()
-
-        tracemalloc.stop()
-
-        def add_leak(leaks: list[tracemalloc.StatisticDiff], diff: tracemalloc.StatisticDiff) -> None:
-            if diff.count == 0:
-                # Avoid false positives by considering only leaks (i.e. allocations that persist).
-                return
-
-            if diff.count % ITERATIONS != 0:
-                # Avoid false positives by considering only leaks that appear per iteration.
-                return
-
-            for frame in diff.traceback:
-                if any(
-                    frame.filename.endswith(fragment)
-                    for fragment in [
-                        # to_raw_response_wrapper leaks through the @functools.wraps() decorator.
-                        #
-                        # removing the decorator fixes the leak for reasons we don't understand.
-                        "landingai_ade/_legacy_response.py",
-                        "landingai_ade/_response.py",
-                        # pydantic.BaseModel.model_dump || pydantic.BaseModel.dict leak memory for some reason.
-                        "landingai_ade/_compat.py",
-                        # Standard library leaks we don't care about.
-                        "/logging/__init__.py",
-                    ]
-                ):
-                    return
-
-            leaks.append(diff)
-
-        leaks: list[tracemalloc.StatisticDiff] = []
-        for diff in snapshot_after.compare_to(snapshot_before, "traceback"):
-            add_leak(leaks, diff)
-        if leaks:
-            for leak in leaks:
-                print("MEMORY LEAK:", leak)
-                for frame in leak.traceback:
-                    print(frame)
-            raise AssertionError()
-
     def test_request_timeout(self, client: LandingAIADE) -> None:
         request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
         assert timeout == DEFAULT_TIMEOUT
 
-        request = client._build_request(FinalRequestOptions(method="get", url="/foo", timeout=httpx.Timeout(100.0)))
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-        assert timeout == httpx.Timeout(100.0)
+        request = client._build_request(FinalRequestOptions(method="get", url="/foo", timeout=httpx2.Timeout(100.0)))
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+        assert timeout == httpx2.Timeout(100.0)
 
     def test_client_timeout_option(self) -> None:
         client = LandingAIADE(
-            base_url=base_url, apikey=apikey, _strict_response_validation=True, timeout=httpx.Timeout(0)
+            base_url=base_url, apikey=apikey, _strict_response_validation=True, timeout=httpx2.Timeout(0)
         )
 
         request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-        assert timeout == httpx.Timeout(0)
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+        assert timeout == httpx2.Timeout(0)
 
         client.close()
 
     def test_http_client_timeout_option(self) -> None:
         # custom timeout given to the httpx client should be used
-        with httpx.Client(timeout=None) as http_client:
+        with httpx2.Client(timeout=None) as http_client:
             client = LandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-            assert timeout == httpx.Timeout(None)
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+            assert timeout == httpx2.Timeout(None)
 
             client.close()
 
         # no timeout given to the httpx client should not use the httpx default
-        with httpx.Client() as http_client:
+        with httpx2.Client() as http_client:
             client = LandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
             assert timeout == DEFAULT_TIMEOUT
 
             client.close()
 
         # explicitly passing the default timeout currently results in it being ignored
-        with httpx.Client(timeout=HTTPX_DEFAULT_TIMEOUT) as http_client:
+        with httpx2.Client(timeout=HTTPX_DEFAULT_TIMEOUT) as http_client:
             client = LandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
             assert timeout == DEFAULT_TIMEOUT  # our default
 
             client.close()
 
     async def test_invalid_http_client(self) -> None:
         with pytest.raises(TypeError, match="Invalid `http_client` arg"):
-            async with httpx.AsyncClient() as http_client:
+            async with httpx2.AsyncClient() as http_client:
                 LandingAIADE(
                     base_url=base_url,
                     apikey=apikey,
@@ -412,7 +346,7 @@ class TestLandingAiade:
             base_url=base_url, apikey=apikey, _strict_response_validation=True, default_query={"query_param": "bar"}
         )
         request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"query_param": "bar"}
 
         request = client._build_request(
@@ -422,14 +356,14 @@ class TestLandingAiade:
                 params={"foo": "baz", "query_param": "overridden"},
             )
         )
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"foo": "baz", "query_param": "overridden"}
 
         client.close()
 
     def test_hardcoded_query_params_in_url(self, client: LandingAIADE) -> None:
         request = client._build_request(FinalRequestOptions(method="get", url="/foo?beta=true"))
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"beta": "true"}
 
         request = client._build_request(
@@ -439,7 +373,7 @@ class TestLandingAiade:
                 params={"limit": "10", "page": "abc"},
             )
         )
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"beta": "true", "limit": "10", "page": "abc"}
 
         request = client._build_request(
@@ -577,16 +511,16 @@ class TestLandingAiade:
             b"",
         ]
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_binary_content_upload(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/upload").mock(side_effect=mirror_request_content)
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_binary_content_upload(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/upload").mock(side_effect=mirror_request_content)
 
         file_content = b"Hello, this is a test file."
 
         response = client.post(
             "/upload",
             content=file_content,
-            cast_to=httpx.Response,
+            cast_to=httpx2.Response,
             options={"headers": {"Content-Type": "application/octet-stream"}},
         )
 
@@ -599,20 +533,20 @@ class TestLandingAiade:
         counter = Counter()
         iterator = _make_sync_iterator([file_content], counter=counter)
 
-        def mock_handler(request: httpx.Request) -> httpx.Response:
+        def mock_handler(request: httpx2.Request) -> httpx2.Response:
             assert counter.value == 0, "the request body should not have been read"
-            return httpx.Response(200, content=request.read())
+            return httpx2.Response(200, content=request.read())
 
         with LandingAIADE(
             base_url=base_url,
             apikey=apikey,
             _strict_response_validation=True,
-            http_client=httpx.Client(transport=MockTransport(handler=mock_handler)),
+            http_client=httpx2.Client(transport=MockTransport(handler=mock_handler)),
         ) as client:
             response = client.post(
                 "/upload",
                 content=iterator,
-                cast_to=httpx.Response,
+                cast_to=httpx2.Response,
                 options={"headers": {"Content-Type": "application/octet-stream"}},
             )
 
@@ -621,9 +555,9 @@ class TestLandingAiade:
             assert response.content == file_content
             assert counter.value == 1
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_binary_content_upload_with_body_is_deprecated(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/upload").mock(side_effect=mirror_request_content)
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_binary_content_upload_with_body_is_deprecated(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/upload").mock(side_effect=mirror_request_content)
 
         file_content = b"Hello, this is a test file."
 
@@ -633,7 +567,7 @@ class TestLandingAiade:
             response = client.post(
                 "/upload",
                 body=file_content,
-                cast_to=httpx.Response,
+                cast_to=httpx2.Response,
                 options={"headers": {"Content-Type": "application/octet-stream"}},
             )
 
@@ -641,22 +575,22 @@ class TestLandingAiade:
         assert response.request.headers["Content-Type"] == "application/octet-stream"
         assert response.content == file_content
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_basic_union_response(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_basic_union_response(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         class Model1(BaseModel):
             name: str
 
         class Model2(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
         response = client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model2)
         assert response.foo == "bar"
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_union_response_different_types(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_union_response_different_types(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         """Union of objects with the same field name using a different type"""
 
         class Model1(BaseModel):
@@ -665,22 +599,20 @@ class TestLandingAiade:
         class Model2(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
         response = client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model2)
         assert response.foo == "bar"
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": 1}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": 1}))
 
         response = client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model1)
         assert response.foo == 1
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_non_application_json_content_type_for_json_data(
-        self, respx_mock: MockRouter, client: LandingAIADE
-    ) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_non_application_json_content_type_for_json_data(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         """
         Response that sets Content-Type to something other than application/json but returns json data
         """
@@ -688,8 +620,8 @@ class TestLandingAiade:
         class Model(BaseModel):
             foo: int
 
-        respx_mock.get("/foo").mock(
-            return_value=httpx.Response(
+        mock_api.get("/foo").mock(
+            return_value=httpx2.Response(
                 200,
                 content=json.dumps({"foo": 2}),
                 headers={"Content-Type": "application/text"},
@@ -737,7 +669,7 @@ class TestLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.Client(),
+                http_client=httpx2.Client(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -763,7 +695,7 @@ class TestLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.Client(),
+                http_client=httpx2.Client(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -789,7 +721,7 @@ class TestLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.Client(),
+                http_client=httpx2.Client(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -824,12 +756,12 @@ class TestLandingAiade:
             assert not test_client.is_closed()
         assert test_client.is_closed()
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_client_response_validation_error(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_client_response_validation_error(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         class Model(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": {"invalid": True}}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": {"invalid": True}}))
 
         with pytest.raises(APIResponseValidationError) as exc:
             client.get("/foo", cast_to=Model)
@@ -842,12 +774,12 @@ class TestLandingAiade:
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, max_retries=cast(Any, None)
             )
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_received_text_for_expected_json(self, respx_mock: MockRouter) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_received_text_for_expected_json(self, mock_api: MockAPI) -> None:
         class Model(BaseModel):
             name: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, text="my-custom-format"))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, text="my-custom-format"))
 
         strict_client = LandingAIADE(base_url=base_url, apikey=apikey, _strict_response_validation=True)
 
@@ -887,15 +819,15 @@ class TestLandingAiade:
     def test_parse_retry_after_header(
         self, remaining_retries: int, retry_after: str, timeout: float, client: LandingAIADE
     ) -> None:
-        headers = httpx.Headers({"retry-after": retry_after})
+        headers = httpx2.Headers({"retry-after": retry_after})
         options = FinalRequestOptions(method="get", url="/foo", max_retries=3)
         calculated = client._calculate_retry_timeout(remaining_retries, options, headers)
         assert calculated == pytest.approx(timeout, 0.5 * 0.875)  # pyright: ignore[reportUnknownMemberType]
 
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
-    def test_retrying_timeout_errors_doesnt_leak(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/v1/ade/parse").mock(side_effect=httpx.TimeoutException("Test timeout error"))
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_retrying_timeout_errors_doesnt_leak(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/v1/ade/parse").mock(side_effect=httpx2.TimeoutException("Test timeout error"))
 
         with pytest.raises(APITimeoutError):
             client.with_streaming_response.parse().__enter__()
@@ -903,9 +835,9 @@ class TestLandingAiade:
         assert _get_open_connections(client) == 0
 
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
-    def test_retrying_status_errors_doesnt_leak(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
-        respx_mock.post("/v1/ade/parse").mock(return_value=httpx.Response(500))
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_retrying_status_errors_doesnt_leak(self, mock_api: MockAPI, client: LandingAIADE) -> None:
+        mock_api.post("/v1/ade/parse").mock(return_value=httpx2.Response(500))
 
         with pytest.raises(APIStatusError):
             client.with_streaming_response.parse().__enter__()
@@ -913,53 +845,53 @@ class TestLandingAiade:
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     @pytest.mark.parametrize("failure_mode", ["status", "exception"])
     def test_retries_taken(
         self,
         client: LandingAIADE,
         failures_before_success: int,
         failure_mode: Literal["status", "exception"],
-        respx_mock: MockRouter,
+        mock_api: MockAPI,
     ) -> None:
         client = client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
                 if failure_mode == "exception":
                     raise RuntimeError("oops")
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = client.with_raw_response.parse()
 
         assert response.retries_taken == failures_before_success
-        assert int(response.http_request.headers.get("x-stainless-retry-count")) == failures_before_success
+        assert int(response.http_request.headers["x-stainless-retry-count"]) == failures_before_success
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     def test_omit_retry_count_header(
-        self, client: LandingAIADE, failures_before_success: int, respx_mock: MockRouter
+        self, client: LandingAIADE, failures_before_success: int, mock_api: MockAPI
     ) -> None:
         client = client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = client.with_raw_response.parse(extra_headers={"x-stainless-retry-count": Omit()})
 
@@ -967,22 +899,22 @@ class TestLandingAiade:
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     def test_overwrite_retry_count_header(
-        self, client: LandingAIADE, failures_before_success: int, respx_mock: MockRouter
+        self, client: LandingAIADE, failures_before_success: int, mock_api: MockAPI
     ) -> None:
         client = client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = client.with_raw_response.parse(extra_headers={"x-stainless-retry-count": "42"})
 
@@ -1015,54 +947,56 @@ class TestLandingAiade:
             trust_env=True,
             http1=True,
             http2=False,
-            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
         )
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_follow_redirects(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_follow_redirects(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         # Test that the default follow_redirects=True allows following redirects
-        respx_mock.post("/redirect").mock(
-            return_value=httpx.Response(302, headers={"Location": f"{base_url}/redirected"})
+        mock_api.post("/redirect").mock(
+            return_value=httpx2.Response(302, headers={"Location": f"{base_url}/redirected"})
         )
-        respx_mock.get("/redirected").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+        mock_api.get("/redirected").mock(return_value=httpx2.Response(200, json={"status": "ok"}))
 
-        response = client.post("/redirect", body={"key": "value"}, cast_to=httpx.Response)
+        response = client.post("/redirect", body={"key": "value"}, cast_to=httpx2.Response)
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
 
-    @pytest.mark.respx(base_url=base_url)
-    def test_follow_redirects_disabled(self, respx_mock: MockRouter, client: LandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    def test_follow_redirects_disabled(self, mock_api: MockAPI, client: LandingAIADE) -> None:
         # Test that follow_redirects=False prevents following redirects
-        respx_mock.post("/redirect").mock(
-            return_value=httpx.Response(302, headers={"Location": f"{base_url}/redirected"})
+        mock_api.post("/redirect").mock(
+            return_value=httpx2.Response(302, headers={"Location": f"{base_url}/redirected"})
         )
 
         with pytest.raises(APIStatusError) as exc_info:
-            client.post("/redirect", body={"key": "value"}, options={"follow_redirects": False}, cast_to=httpx.Response)
+            client.post(
+                "/redirect", body={"key": "value"}, options={"follow_redirects": False}, cast_to=httpx2.Response
+            )
 
         assert exc_info.value.response.status_code == 302
         assert exc_info.value.response.headers["Location"] == f"{base_url}/redirected"
 
 
 class TestAsyncLandingAiade:
-    @pytest.mark.respx(base_url=base_url)
-    async def test_raw_response(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
-        respx_mock.post("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_raw_response(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
+        mock_api.post("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
-        response = await async_client.post("/foo", cast_to=httpx.Response)
+        response = await async_client.post("/foo", cast_to=httpx2.Response)
         assert response.status_code == 200
-        assert isinstance(response, httpx.Response)
+        assert isinstance(response, httpx2.Response)
         assert response.json() == {"foo": "bar"}
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_raw_response_for_binary(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
-        respx_mock.post("/foo").mock(
-            return_value=httpx.Response(200, headers={"Content-Type": "application/binary"}, content='{"foo": "bar"}')
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_raw_response_for_binary(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
+        mock_api.post("/foo").mock(
+            return_value=httpx2.Response(200, headers={"Content-Type": "application/binary"}, content='{"foo": "bar"}')
         )
 
-        response = await async_client.post("/foo", cast_to=httpx.Response)
+        response = await async_client.post("/foo", cast_to=httpx2.Response)
         assert response.status_code == 200
-        assert isinstance(response, httpx.Response)
+        assert isinstance(response, httpx2.Response)
         assert response.json() == {"foo": "bar"}
 
     def test_copy(self, async_client: AsyncLandingAIADE) -> None:
@@ -1084,10 +1018,10 @@ class TestAsyncLandingAiade:
         assert copied.max_retries == 7
 
         # timeout
-        assert isinstance(async_client.timeout, httpx.Timeout)
+        assert isinstance(async_client.timeout, httpx2.Timeout)
         copied = async_client.copy(timeout=None)
         assert copied.timeout is None
-        assert isinstance(async_client.timeout, httpx.Timeout)
+        assert isinstance(async_client.timeout, httpx2.Timeout)
 
     async def test_copy_default_headers(self) -> None:
         client = AsyncLandingAIADE(
@@ -1178,131 +1112,68 @@ class TestAsyncLandingAiade:
             copy_param = copy_signature.parameters.get(name)
             assert copy_param is not None, f"copy() signature is missing the {name} param"
 
-    @pytest.mark.skipif(sys.version_info >= (3, 10), reason="fails because of a memory leak that started from 3.12")
-    def test_copy_build_request(self, async_client: AsyncLandingAIADE) -> None:
-        options = FinalRequestOptions(method="get", url="/foo")
-
-        def build_request(options: FinalRequestOptions) -> None:
-            client_copy = async_client.copy()
-            client_copy._build_request(options)
-
-        # ensure that the machinery is warmed up before tracing starts.
-        build_request(options)
-        gc.collect()
-
-        tracemalloc.start(1000)
-
-        snapshot_before = tracemalloc.take_snapshot()
-
-        ITERATIONS = 10
-        for _ in range(ITERATIONS):
-            build_request(options)
-
-        gc.collect()
-        snapshot_after = tracemalloc.take_snapshot()
-
-        tracemalloc.stop()
-
-        def add_leak(leaks: list[tracemalloc.StatisticDiff], diff: tracemalloc.StatisticDiff) -> None:
-            if diff.count == 0:
-                # Avoid false positives by considering only leaks (i.e. allocations that persist).
-                return
-
-            if diff.count % ITERATIONS != 0:
-                # Avoid false positives by considering only leaks that appear per iteration.
-                return
-
-            for frame in diff.traceback:
-                if any(
-                    frame.filename.endswith(fragment)
-                    for fragment in [
-                        # to_raw_response_wrapper leaks through the @functools.wraps() decorator.
-                        #
-                        # removing the decorator fixes the leak for reasons we don't understand.
-                        "landingai_ade/_legacy_response.py",
-                        "landingai_ade/_response.py",
-                        # pydantic.BaseModel.model_dump || pydantic.BaseModel.dict leak memory for some reason.
-                        "landingai_ade/_compat.py",
-                        # Standard library leaks we don't care about.
-                        "/logging/__init__.py",
-                    ]
-                ):
-                    return
-
-            leaks.append(diff)
-
-        leaks: list[tracemalloc.StatisticDiff] = []
-        for diff in snapshot_after.compare_to(snapshot_before, "traceback"):
-            add_leak(leaks, diff)
-        if leaks:
-            for leak in leaks:
-                print("MEMORY LEAK:", leak)
-                for frame in leak.traceback:
-                    print(frame)
-            raise AssertionError()
-
     async def test_request_timeout(self, async_client: AsyncLandingAIADE) -> None:
         request = async_client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
         assert timeout == DEFAULT_TIMEOUT
 
         request = async_client._build_request(
-            FinalRequestOptions(method="get", url="/foo", timeout=httpx.Timeout(100.0))
+            FinalRequestOptions(method="get", url="/foo", timeout=httpx2.Timeout(100.0))
         )
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-        assert timeout == httpx.Timeout(100.0)
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+        assert timeout == httpx2.Timeout(100.0)
 
     async def test_client_timeout_option(self) -> None:
         client = AsyncLandingAIADE(
-            base_url=base_url, apikey=apikey, _strict_response_validation=True, timeout=httpx.Timeout(0)
+            base_url=base_url, apikey=apikey, _strict_response_validation=True, timeout=httpx2.Timeout(0)
         )
 
         request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-        assert timeout == httpx.Timeout(0)
+        timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+        assert timeout == httpx2.Timeout(0)
 
         await client.close()
 
     async def test_http_client_timeout_option(self) -> None:
         # custom timeout given to the httpx client should be used
-        async with httpx.AsyncClient(timeout=None) as http_client:
+        async with httpx2.AsyncClient(timeout=None) as http_client:
             client = AsyncLandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
-            assert timeout == httpx.Timeout(None)
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
+            assert timeout == httpx2.Timeout(None)
 
             await client.close()
 
         # no timeout given to the httpx client should not use the httpx default
-        async with httpx.AsyncClient() as http_client:
+        async with httpx2.AsyncClient() as http_client:
             client = AsyncLandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
             assert timeout == DEFAULT_TIMEOUT
 
             await client.close()
 
         # explicitly passing the default timeout currently results in it being ignored
-        async with httpx.AsyncClient(timeout=HTTPX_DEFAULT_TIMEOUT) as http_client:
+        async with httpx2.AsyncClient(timeout=HTTPX_DEFAULT_TIMEOUT) as http_client:
             client = AsyncLandingAIADE(
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, http_client=http_client
             )
 
             request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-            timeout = httpx.Timeout(**request.extensions["timeout"])  # type: ignore
+            timeout = httpx2.Timeout(**request.extensions["timeout"])  # type: ignore
             assert timeout == DEFAULT_TIMEOUT  # our default
 
             await client.close()
 
     def test_invalid_http_client(self) -> None:
         with pytest.raises(TypeError, match="Invalid `http_client` arg"):
-            with httpx.Client() as http_client:
+            with httpx2.Client() as http_client:
                 AsyncLandingAIADE(
                     base_url=base_url,
                     apikey=apikey,
@@ -1349,7 +1220,7 @@ class TestAsyncLandingAiade:
             base_url=base_url, apikey=apikey, _strict_response_validation=True, default_query={"query_param": "bar"}
         )
         request = client._build_request(FinalRequestOptions(method="get", url="/foo"))
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"query_param": "bar"}
 
         request = client._build_request(
@@ -1359,14 +1230,14 @@ class TestAsyncLandingAiade:
                 params={"foo": "baz", "query_param": "overridden"},
             )
         )
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"foo": "baz", "query_param": "overridden"}
 
         await client.close()
 
     async def test_hardcoded_query_params_in_url(self, async_client: AsyncLandingAIADE) -> None:
         request = async_client._build_request(FinalRequestOptions(method="get", url="/foo?beta=true"))
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"beta": "true"}
 
         request = async_client._build_request(
@@ -1376,7 +1247,7 @@ class TestAsyncLandingAiade:
                 params={"limit": "10", "page": "abc"},
             )
         )
-        url = httpx.URL(request.url)
+        url = httpx2.URL(request.url)
         assert dict(url.params) == {"beta": "true", "limit": "10", "page": "abc"}
 
         request = async_client._build_request(
@@ -1514,16 +1385,16 @@ class TestAsyncLandingAiade:
             b"",
         ]
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_binary_content_upload(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
-        respx_mock.post("/upload").mock(side_effect=mirror_request_content)
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_binary_content_upload(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
+        mock_api.post("/upload").mock(side_effect=mirror_request_content)
 
         file_content = b"Hello, this is a test file."
 
         response = await async_client.post(
             "/upload",
             content=file_content,
-            cast_to=httpx.Response,
+            cast_to=httpx2.Response,
             options={"headers": {"Content-Type": "application/octet-stream"}},
         )
 
@@ -1536,20 +1407,20 @@ class TestAsyncLandingAiade:
         counter = Counter()
         iterator = _make_async_iterator([file_content], counter=counter)
 
-        async def mock_handler(request: httpx.Request) -> httpx.Response:
+        async def mock_handler(request: httpx2.Request) -> httpx2.Response:
             assert counter.value == 0, "the request body should not have been read"
-            return httpx.Response(200, content=await request.aread())
+            return httpx2.Response(200, content=await request.aread())
 
         async with AsyncLandingAIADE(
             base_url=base_url,
             apikey=apikey,
             _strict_response_validation=True,
-            http_client=httpx.AsyncClient(transport=MockTransport(handler=mock_handler)),
+            http_client=httpx2.AsyncClient(transport=MockTransport(handler=mock_handler)),
         ) as client:
             response = await client.post(
                 "/upload",
                 content=iterator,
-                cast_to=httpx.Response,
+                cast_to=httpx2.Response,
                 options={"headers": {"Content-Type": "application/octet-stream"}},
             )
 
@@ -1558,11 +1429,11 @@ class TestAsyncLandingAiade:
             assert response.content == file_content
             assert counter.value == 1
 
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     async def test_binary_content_upload_with_body_is_deprecated(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
+        self, mock_api: MockAPI, async_client: AsyncLandingAIADE
     ) -> None:
-        respx_mock.post("/upload").mock(side_effect=mirror_request_content)
+        mock_api.post("/upload").mock(side_effect=mirror_request_content)
 
         file_content = b"Hello, this is a test file."
 
@@ -1572,7 +1443,7 @@ class TestAsyncLandingAiade:
             response = await async_client.post(
                 "/upload",
                 body=file_content,
-                cast_to=httpx.Response,
+                cast_to=httpx2.Response,
                 options={"headers": {"Content-Type": "application/octet-stream"}},
             )
 
@@ -1580,24 +1451,22 @@ class TestAsyncLandingAiade:
         assert response.request.headers["Content-Type"] == "application/octet-stream"
         assert response.content == file_content
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_basic_union_response(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_basic_union_response(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
         class Model1(BaseModel):
             name: str
 
         class Model2(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
         response = await async_client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model2)
         assert response.foo == "bar"
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_union_response_different_types(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
-    ) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_union_response_different_types(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
         """Union of objects with the same field name using a different type"""
 
         class Model1(BaseModel):
@@ -1606,21 +1475,21 @@ class TestAsyncLandingAiade:
         class Model2(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": "bar"}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": "bar"}))
 
         response = await async_client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model2)
         assert response.foo == "bar"
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": 1}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": 1}))
 
         response = await async_client.get("/foo", cast_to=cast(Any, Union[Model1, Model2]))
         assert isinstance(response, Model1)
         assert response.foo == 1
 
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     async def test_non_application_json_content_type_for_json_data(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
+        self, mock_api: MockAPI, async_client: AsyncLandingAIADE
     ) -> None:
         """
         Response that sets Content-Type to something other than application/json but returns json data
@@ -1629,8 +1498,8 @@ class TestAsyncLandingAiade:
         class Model(BaseModel):
             foo: int
 
-        respx_mock.get("/foo").mock(
-            return_value=httpx.Response(
+        mock_api.get("/foo").mock(
+            return_value=httpx2.Response(
                 200,
                 content=json.dumps({"foo": 2}),
                 headers={"Content-Type": "application/text"},
@@ -1680,7 +1549,7 @@ class TestAsyncLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.AsyncClient(),
+                http_client=httpx2.AsyncClient(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -1706,7 +1575,7 @@ class TestAsyncLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.AsyncClient(),
+                http_client=httpx2.AsyncClient(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -1732,7 +1601,7 @@ class TestAsyncLandingAiade:
                 base_url="http://localhost:5000/custom/path/",
                 apikey=apikey,
                 _strict_response_validation=True,
-                http_client=httpx.AsyncClient(),
+                http_client=httpx2.AsyncClient(),
             ),
         ],
         ids=["standard", "custom http client"],
@@ -1768,14 +1637,12 @@ class TestAsyncLandingAiade:
             assert not test_client.is_closed()
         assert test_client.is_closed()
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_client_response_validation_error(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
-    ) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_client_response_validation_error(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
         class Model(BaseModel):
             foo: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, json={"foo": {"invalid": True}}))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, json={"foo": {"invalid": True}}))
 
         with pytest.raises(APIResponseValidationError) as exc:
             await async_client.get("/foo", cast_to=Model)
@@ -1788,12 +1655,12 @@ class TestAsyncLandingAiade:
                 base_url=base_url, apikey=apikey, _strict_response_validation=True, max_retries=cast(Any, None)
             )
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_received_text_for_expected_json(self, respx_mock: MockRouter) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_received_text_for_expected_json(self, mock_api: MockAPI) -> None:
         class Model(BaseModel):
             name: str
 
-        respx_mock.get("/foo").mock(return_value=httpx.Response(200, text="my-custom-format"))
+        mock_api.get("/foo").mock(return_value=httpx2.Response(200, text="my-custom-format"))
 
         strict_client = AsyncLandingAIADE(base_url=base_url, apikey=apikey, _strict_response_validation=True)
 
@@ -1833,17 +1700,17 @@ class TestAsyncLandingAiade:
     async def test_parse_retry_after_header(
         self, remaining_retries: int, retry_after: str, timeout: float, async_client: AsyncLandingAIADE
     ) -> None:
-        headers = httpx.Headers({"retry-after": retry_after})
+        headers = httpx2.Headers({"retry-after": retry_after})
         options = FinalRequestOptions(method="get", url="/foo", max_retries=3)
         calculated = async_client._calculate_retry_timeout(remaining_retries, options, headers)
         assert calculated == pytest.approx(timeout, 0.5 * 0.875)  # pyright: ignore[reportUnknownMemberType]
 
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     async def test_retrying_timeout_errors_doesnt_leak(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
+        self, mock_api: MockAPI, async_client: AsyncLandingAIADE
     ) -> None:
-        respx_mock.post("/v1/ade/parse").mock(side_effect=httpx.TimeoutException("Test timeout error"))
+        mock_api.post("/v1/ade/parse").mock(side_effect=httpx2.TimeoutException("Test timeout error"))
 
         with pytest.raises(APITimeoutError):
             await async_client.with_streaming_response.parse().__aenter__()
@@ -1851,11 +1718,9 @@ class TestAsyncLandingAiade:
         assert _get_open_connections(async_client) == 0
 
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
-    async def test_retrying_status_errors_doesnt_leak(
-        self, respx_mock: MockRouter, async_client: AsyncLandingAIADE
-    ) -> None:
-        respx_mock.post("/v1/ade/parse").mock(return_value=httpx.Response(500))
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_retrying_status_errors_doesnt_leak(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
+        mock_api.post("/v1/ade/parse").mock(return_value=httpx2.Response(500))
 
         with pytest.raises(APIStatusError):
             await async_client.with_streaming_response.parse().__aenter__()
@@ -1863,53 +1728,53 @@ class TestAsyncLandingAiade:
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     @pytest.mark.parametrize("failure_mode", ["status", "exception"])
     async def test_retries_taken(
         self,
         async_client: AsyncLandingAIADE,
         failures_before_success: int,
         failure_mode: Literal["status", "exception"],
-        respx_mock: MockRouter,
+        mock_api: MockAPI,
     ) -> None:
         client = async_client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
                 if failure_mode == "exception":
                     raise RuntimeError("oops")
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = await client.with_raw_response.parse()
 
         assert response.retries_taken == failures_before_success
-        assert int(response.http_request.headers.get("x-stainless-retry-count")) == failures_before_success
+        assert int(response.http_request.headers["x-stainless-retry-count"]) == failures_before_success
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     async def test_omit_retry_count_header(
-        self, async_client: AsyncLandingAIADE, failures_before_success: int, respx_mock: MockRouter
+        self, async_client: AsyncLandingAIADE, failures_before_success: int, mock_api: MockAPI
     ) -> None:
         client = async_client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = await client.with_raw_response.parse(extra_headers={"x-stainless-retry-count": Omit()})
 
@@ -1917,22 +1782,22 @@ class TestAsyncLandingAiade:
 
     @pytest.mark.parametrize("failures_before_success", [0, 2, 4])
     @mock.patch("landingai_ade._base_client.BaseClient._calculate_retry_timeout", _low_retry_timeout)
-    @pytest.mark.respx(base_url=base_url)
+    @pytest.mark.mock_api(base_url=base_url)
     async def test_overwrite_retry_count_header(
-        self, async_client: AsyncLandingAIADE, failures_before_success: int, respx_mock: MockRouter
+        self, async_client: AsyncLandingAIADE, failures_before_success: int, mock_api: MockAPI
     ) -> None:
         client = async_client.with_options(max_retries=4)
 
         nb_retries = 0
 
-        def retry_handler(_request: httpx.Request) -> httpx.Response:
+        def retry_handler(_request: httpx2.Request) -> httpx2.Response:
             nonlocal nb_retries
             if nb_retries < failures_before_success:
                 nb_retries += 1
-                return httpx.Response(500)
-            return httpx.Response(200)
+                return httpx2.Response(500)
+            return httpx2.Response(200)
 
-        respx_mock.post("/v1/ade/parse").mock(side_effect=retry_handler)
+        mock_api.post("/v1/ade/parse").mock(side_effect=retry_handler)
 
         response = await client.with_raw_response.parse(extra_headers={"x-stainless-retry-count": "42"})
 
@@ -1969,31 +1834,42 @@ class TestAsyncLandingAiade:
             trust_env=True,
             http1=True,
             http2=False,
-            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
         )
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_follow_redirects(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
+    async def test_deprecated_aiohttp_client_is_the_default_async_client(self) -> None:
+        # Code written for the removed aiohttp backend must keep working, with a warning.
+        with pytest.warns(DeprecationWarning, match="DefaultAioHttpClient"):
+            http_client = DefaultAioHttpClient(http2=False)
+        assert isinstance(http_client, httpx2.AsyncClient)
+        assert http_client.timeout == DEFAULT_TIMEOUT
+        assert http_client.follow_redirects is True
+
+        async with AsyncLandingAIADE(base_url=base_url, apikey=apikey, http_client=http_client) as client:
+            assert client._client is http_client
+
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_follow_redirects(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
         # Test that the default follow_redirects=True allows following redirects
-        respx_mock.post("/redirect").mock(
-            return_value=httpx.Response(302, headers={"Location": f"{base_url}/redirected"})
+        mock_api.post("/redirect").mock(
+            return_value=httpx2.Response(302, headers={"Location": f"{base_url}/redirected"})
         )
-        respx_mock.get("/redirected").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+        mock_api.get("/redirected").mock(return_value=httpx2.Response(200, json={"status": "ok"}))
 
-        response = await async_client.post("/redirect", body={"key": "value"}, cast_to=httpx.Response)
+        response = await async_client.post("/redirect", body={"key": "value"}, cast_to=httpx2.Response)
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
 
-    @pytest.mark.respx(base_url=base_url)
-    async def test_follow_redirects_disabled(self, respx_mock: MockRouter, async_client: AsyncLandingAIADE) -> None:
+    @pytest.mark.mock_api(base_url=base_url)
+    async def test_follow_redirects_disabled(self, mock_api: MockAPI, async_client: AsyncLandingAIADE) -> None:
         # Test that follow_redirects=False prevents following redirects
-        respx_mock.post("/redirect").mock(
-            return_value=httpx.Response(302, headers={"Location": f"{base_url}/redirected"})
+        mock_api.post("/redirect").mock(
+            return_value=httpx2.Response(302, headers={"Location": f"{base_url}/redirected"})
         )
 
         with pytest.raises(APIStatusError) as exc_info:
             await async_client.post(
-                "/redirect", body={"key": "value"}, options={"follow_redirects": False}, cast_to=httpx.Response
+                "/redirect", body={"key": "value"}, options={"follow_redirects": False}, cast_to=httpx2.Response
             )
 
         assert exc_info.value.response.status_code == 302

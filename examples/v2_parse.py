@@ -1,4 +1,4 @@
-#!/usr/bin/env -S rye run python
+#!/usr/bin/env -S uv run python
 """Runnable example: parse a document with the V2 (client.v2) sub-client.
 
 This targets the ADE gateway host (api.ade.[env].landing.ai), separate from the

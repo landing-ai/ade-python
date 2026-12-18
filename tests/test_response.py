@@ -2,7 +2,7 @@ import json
 from typing import Any, List, Union, cast
 from typing_extensions import Annotated
 
-import httpx
+import httpx2
 import pytest
 import pydantic
 
@@ -25,7 +25,7 @@ class ConcreteBaseAPIResponse(APIResponse[bytes]): ...
 class ConcreteAPIResponse(APIResponse[List[str]]): ...
 
 
-class ConcreteAsyncAPIResponse(APIResponse[httpx.Response]): ...
+class ConcreteAsyncAPIResponse(APIResponse[httpx2.Response]): ...
 
 
 def test_extract_response_type_direct_classes() -> None:
@@ -45,7 +45,7 @@ def test_extract_response_type_direct_class_missing_type_arg() -> None:
 def test_extract_response_type_concrete_subclasses() -> None:
     assert extract_response_type(ConcreteBaseAPIResponse) == bytes
     assert extract_response_type(ConcreteAPIResponse) == List[str]
-    assert extract_response_type(ConcreteAsyncAPIResponse) == httpx.Response
+    assert extract_response_type(ConcreteAsyncAPIResponse) == httpx2.Response
 
 
 def test_extract_response_type_binary_response() -> None:
@@ -58,7 +58,7 @@ class PydanticModel(pydantic.BaseModel): ...
 
 def test_response_parse_mismatched_basemodel(client: LandingAIADE) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=b"foo"),
+        raw=httpx2.Response(200, content=b"foo"),
         client=client,
         stream=False,
         stream_cls=None,
@@ -76,7 +76,7 @@ def test_response_parse_mismatched_basemodel(client: LandingAIADE) -> None:
 @pytest.mark.asyncio
 async def test_async_response_parse_mismatched_basemodel(async_client: AsyncLandingAIADE) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=b"foo"),
+        raw=httpx2.Response(200, content=b"foo"),
         client=async_client,
         stream=False,
         stream_cls=None,
@@ -93,7 +93,7 @@ async def test_async_response_parse_mismatched_basemodel(async_client: AsyncLand
 
 def test_response_parse_custom_stream(client: LandingAIADE) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=b"foo"),
+        raw=httpx2.Response(200, content=b"foo"),
         client=client,
         stream=True,
         stream_cls=None,
@@ -108,7 +108,7 @@ def test_response_parse_custom_stream(client: LandingAIADE) -> None:
 @pytest.mark.asyncio
 async def test_async_response_parse_custom_stream(async_client: AsyncLandingAIADE) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=b"foo"),
+        raw=httpx2.Response(200, content=b"foo"),
         client=async_client,
         stream=True,
         stream_cls=None,
@@ -120,6 +120,38 @@ async def test_async_response_parse_custom_stream(async_client: AsyncLandingAIAD
     assert stream._cast_to == int
 
 
+# httpx2 caps iter_lines at 1 MiB per line by default, where httpx had no limit; a JSON body is often
+# a single line, so the SDK turns the cap off.
+_LONG_LINE = b"x" * (2 * 1024 * 1024)
+
+
+def test_iter_lines_allows_lines_over_1_mib(client: LandingAIADE) -> None:
+    response = APIResponse(
+        raw=httpx2.Response(200, content=_LONG_LINE + b"\nend\n"),
+        client=client,
+        stream=True,
+        stream_cls=None,
+        cast_to=str,
+        options=FinalRequestOptions.construct(method="get", url="/foo"),
+    )
+
+    assert [len(line) for line in response.iter_lines()] == [len(_LONG_LINE), 3]
+
+
+@pytest.mark.asyncio
+async def test_async_iter_lines_allows_lines_over_1_mib(async_client: AsyncLandingAIADE) -> None:
+    response = AsyncAPIResponse(
+        raw=httpx2.Response(200, content=_LONG_LINE + b"\nend\n"),
+        client=async_client,
+        stream=True,
+        stream_cls=None,
+        cast_to=str,
+        options=FinalRequestOptions.construct(method="get", url="/foo"),
+    )
+
+    assert [len(line) async for line in response.iter_lines()] == [len(_LONG_LINE), 3]
+
+
 class CustomModel(BaseModel):
     foo: str
     bar: int
@@ -127,7 +159,7 @@ class CustomModel(BaseModel):
 
 def test_response_parse_custom_model(client: LandingAIADE) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
+        raw=httpx2.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
         client=client,
         stream=False,
         stream_cls=None,
@@ -143,7 +175,7 @@ def test_response_parse_custom_model(client: LandingAIADE) -> None:
 @pytest.mark.asyncio
 async def test_async_response_parse_custom_model(async_client: AsyncLandingAIADE) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
+        raw=httpx2.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
         client=async_client,
         stream=False,
         stream_cls=None,
@@ -158,7 +190,7 @@ async def test_async_response_parse_custom_model(async_client: AsyncLandingAIADE
 
 def test_response_parse_annotated_type(client: LandingAIADE) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
+        raw=httpx2.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
         client=client,
         stream=False,
         stream_cls=None,
@@ -175,7 +207,7 @@ def test_response_parse_annotated_type(client: LandingAIADE) -> None:
 
 async def test_async_response_parse_annotated_type(async_client: AsyncLandingAIADE) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
+        raw=httpx2.Response(200, content=json.dumps({"foo": "hello!", "bar": 2})),
         client=async_client,
         stream=False,
         stream_cls=None,
@@ -203,7 +235,7 @@ async def test_async_response_parse_annotated_type(async_client: AsyncLandingAIA
 )
 def test_response_parse_bool(client: LandingAIADE, content: str, expected: bool) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=content),
+        raw=httpx2.Response(200, content=content),
         client=client,
         stream=False,
         stream_cls=None,
@@ -228,7 +260,7 @@ def test_response_parse_bool(client: LandingAIADE, content: str, expected: bool)
 )
 async def test_async_response_parse_bool(client: AsyncLandingAIADE, content: str, expected: bool) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=content),
+        raw=httpx2.Response(200, content=content),
         client=client,
         stream=False,
         stream_cls=None,
@@ -247,7 +279,7 @@ class OtherModel(BaseModel):
 @pytest.mark.parametrize("client", [False], indirect=True)  # loose validation
 def test_response_parse_expect_model_union_non_json_content(client: LandingAIADE) -> None:
     response = APIResponse(
-        raw=httpx.Response(200, content=b"foo", headers={"Content-Type": "application/text"}),
+        raw=httpx2.Response(200, content=b"foo", headers={"Content-Type": "application/text"}),
         client=client,
         stream=False,
         stream_cls=None,
@@ -264,7 +296,7 @@ def test_response_parse_expect_model_union_non_json_content(client: LandingAIADE
 @pytest.mark.parametrize("async_client", [False], indirect=True)  # loose validation
 async def test_async_response_parse_expect_model_union_non_json_content(async_client: AsyncLandingAIADE) -> None:
     response = AsyncAPIResponse(
-        raw=httpx.Response(200, content=b"foo", headers={"Content-Type": "application/text"}),
+        raw=httpx2.Response(200, content=b"foo", headers={"Content-Type": "application/text"}),
         client=async_client,
         stream=False,
         stream_cls=None,

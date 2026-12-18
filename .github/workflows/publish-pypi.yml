@@ -1,7 +1,11 @@
 # This workflow is triggered when a GitHub release is created.
 # It can also be run manually to re-publish to PyPI in case it failed for some reason;
-# choose the release's v* tag (not a branch) in "Use workflow from", or the job is skipped.
+# choose the release's v* tag (not a branch) in "Use workflow from", or the jobs are skipped.
 # You can run this workflow by navigating to https://www.github.com/landing-ai/ade-python/actions/workflows/publish-pypi.yml
+#
+# Two jobs, following PyPA's guidance for trusted publishing: `build` runs the build backend and the
+# packages it downloads, and holds no publishing credential; `publish` holds the OIDC permission and
+# runs nothing but the upload. Code that runs during a build cannot mint a PyPI token.
 name: Publish PyPI
 on:
   workflow_dispatch:
@@ -9,33 +13,63 @@ on:
   release:
     types: [published]
 
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
 # One release at a time; never cancel a publish midway.
 concurrency:
   group: pypi-publish
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: publish
+  build:
+    name: build
     runs-on: ubuntu-latest
-    # Also enforced by the environment; this catches a run from another ref
-    # if that setting ever changes.
-    if: startsWith(github.ref, 'refs/tags/v')
-    # Gated: deploys only from a v* tag, after a required reviewer approves.
-    environment: release
+    # Publish only from the PUBLIC repo: this file is mirrored from the private source repo, and a
+    # release in -dev must never publish (provenance has to point at public source). The `release`
+    # environment also allows only v* tags; this catches a run from another ref if that ever changes.
+    if: github.repository == 'landing-ai/ade-python' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: '0.13.6'
+          # A release build must not restore anything an earlier run could have written.
+          enable-cache: false
 
+      - name: Build
+        run: uv build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    # Gated: deploys only from a v* tag, after a required reviewer approves. PyPI's trusted publisher
+    # names this repo, this workflow file and this environment; renaming any of them breaks publishing.
+    environment: release
+    permissions:
+      id-token: write # PyPI trusted publishing, and the Sigstore signing of the attestations
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      # Uploads with a short-lived token minted from this job's OIDC identity, and attaches a signed
+      # PEP 740 attestation to each file, so PyPI shows which repo and workflow built it.
       - name: Publish to PyPI
-        run: |
-          bash ./bin/publish-pypi
-        env:
-          PYPI_TOKEN: ${{ secrets.LANDINGAI_ADE_PYPI_TOKEN || secrets.PYPI_TOKEN }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

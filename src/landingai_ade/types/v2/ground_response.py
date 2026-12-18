@@ -22,6 +22,10 @@ class V2GroundMetadata(BaseModel):
     # URL of the OpenAPI spec covering this API.
     openapi_spec: Optional[str] = None
     billing: Optional[V2GroundBilling] = None
+    # Always `None`: ground takes no document input.
+    filename: Optional[str] = None
+    # The ID of the organization that sent the request.
+    org_id: Optional[str] = None
 
 
 class V2GroundResult(BaseModel):

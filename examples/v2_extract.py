@@ -1,4 +1,4 @@
-#!/usr/bin/env -S rye run python
+#!/usr/bin/env -S uv run python
 """Runnable example: extract structured data with the V2 (client.v2) sub-client,
 using a pydantic model directly as the extraction schema.
 

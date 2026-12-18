@@ -7,7 +7,7 @@ from typing import Any, Union, Mapping, Callable, Optional, cast
 from pathlib import Path
 from typing_extensions import Literal
 
-import httpx
+import httpx2
 
 from ._base import DEFAULT_WAIT_TIMEOUT, JobList, V2ResourceMixin, poll_until_terminal, apoll_until_terminal
 from ..._files import deepcopy_with_paths
@@ -110,7 +110,7 @@ class ParseResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ParseResponse:
         """Parse a document synchronously against the V2 (ADE) `/v2/parse` endpoint.
 
@@ -202,7 +202,7 @@ class AsyncParseResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ParseResponse:
         """Async mirror of `ParseResource.run`. See there for full documentation."""
         original_document, original_document_url = document, document_url
@@ -250,7 +250,7 @@ class ParseJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Create an asynchronous parse job against `/v2/parse/jobs`.
 
@@ -319,7 +319,7 @@ class ParseJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Get the current status of an async parse job by `job_id`."""
         if not job_id:
@@ -342,7 +342,7 @@ class ParseJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """List async parse jobs associated with your API key, newest first."""
         # The query parameter is spelled `pageSize` on the wire -- the spec renamed it
@@ -419,7 +419,7 @@ class AsyncParseJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `ParseJobsResource.create`. See there for full documentation."""
         body = _build_parse_body(document, document_url, model, options, password)
@@ -448,7 +448,7 @@ class AsyncParseJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `ParseJobsResource.get`. See there for full documentation."""
         if not job_id:
@@ -471,7 +471,7 @@ class AsyncParseJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """Async mirror of `ParseJobsResource.list`. See there for full documentation."""
         query = {

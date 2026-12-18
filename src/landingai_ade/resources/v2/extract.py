@@ -5,7 +5,7 @@ from typing import Any, Dict, Type, Union, Mapping, Callable, Optional, cast
 from pathlib import Path
 from typing_extensions import Literal
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from ._base import DEFAULT_WAIT_TIMEOUT, JobList, V2ResourceMixin, poll_until_terminal, apoll_until_terminal
@@ -54,7 +54,7 @@ def _build_extract_body(
         if value is not omit and value is not None:
             body[key] = value
     # `strict` and `grounding` are hand-written top-level shorthands that both fold into
-    # the SAME nested `options` object (CONTRIBUTING.md -> "V2 request fields"), so they
+    # the SAME nested `options` object (the API declares both inside `options`), so they
     # are collected and attached once: assigning `body["options"]` per key would drop
     # whichever landed first. `options` is `additionalProperties: false` upstream, so
     # nothing beyond these two may ride along. An omitted or `None` value leaves the key
@@ -85,7 +85,7 @@ class ExtractResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ExtractResult:
         """Extract structured data from markdown synchronously against the V2 (ADE)
         `/v2/extract` endpoint (JSON body).
@@ -165,7 +165,7 @@ class AsyncExtractResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2ExtractResult:
         """Async mirror of `ExtractResource.run`. See there for full documentation."""
         body = _build_extract_body(schema, markdown, markdown_url, model, strict, grounding=grounding)
@@ -206,7 +206,7 @@ class ExtractJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Create an asynchronous extract job against `/v2/extract/jobs`.
 
@@ -271,7 +271,7 @@ class ExtractJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Get the current status of an async extract job by `job_id`."""
         if not job_id:
@@ -294,7 +294,7 @@ class ExtractJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """List async extract jobs associated with your API key, newest first.
 
@@ -375,7 +375,7 @@ class AsyncExtractJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `ExtractJobsResource.create`. See there for full documentation."""
         body = _build_extract_body(
@@ -400,7 +400,7 @@ class AsyncExtractJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `ExtractJobsResource.get`. See there for full documentation."""
         if not job_id:
@@ -423,7 +423,7 @@ class AsyncExtractJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """Async mirror of `ExtractJobsResource.list`. See there for full documentation."""
         query = {

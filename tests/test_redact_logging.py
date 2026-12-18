@@ -12,11 +12,12 @@ import json
 import logging
 from typing import Any, Dict, cast
 
-import httpx
-import respx
+import httpx2
 
 from landingai_ade import LandingAIADE
 from landingai_ade._base_client import _redact_for_logging
+
+from .mock_api import MockAPI
 
 APIKEY = "My Apikey"
 PARSE_BODY: Dict[str, Any] = {
@@ -74,11 +75,10 @@ def test_a_non_json_string_is_left_alone() -> None:
     assert _redact_for_logging({"note": text}) == {"note": text}
 
 
-@respx.mock
-def test_the_password_never_reaches_the_debug_log(caplog: Any) -> None:
+def test_the_password_never_reaches_the_debug_log(mock_api: MockAPI, caplog: Any) -> None:
     # End to end through the real logging call site, the way a user hits it.
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=PARSE_BODY))
     with caplog.at_level(logging.DEBUG, logger="landingai_ade"):
         client.v2.parse(document=b"%PDF", password="hunter2")
     logged = "\n".join(record.getMessage() for record in caplog.records)

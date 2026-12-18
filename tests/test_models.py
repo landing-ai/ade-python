@@ -180,6 +180,27 @@ def test_aliases() -> None:
     assert cast(Any, m.my_field) == {"hello": False}
 
 
+def test_aliased_key_serialized_once() -> None:
+    # https://github.com/landing-ai/ade-python/issues/64
+    class Model(BaseModel):
+        my_field: int = Field(alias="myField")
+
+    m = Model.construct(myField=1)
+    # object_pairs_hook=list keeps duplicate keys, which a dict would silently merge
+    assert json.loads(model_json(m), object_pairs_hook=list) == [("my_field", 1)]
+    assert json.loads(m.to_json(), object_pairs_hook=list) == [("myField", 1)]
+
+
+def test_aliased_field_validates_by_name_and_alias() -> None:
+    # A model dumped by field name must validate again: https://github.com/landing-ai/ade-python/issues/64
+    class Model(BaseModel):
+        my_field: int = Field(alias="myField")
+
+    dumped = json.loads(model_json(Model.construct(myField=1)))
+    assert parse_obj(Model, dumped).my_field == 1
+    assert parse_obj(Model, {"myField": 1}).my_field == 1
+
+
 def test_repr() -> None:
     model = BasicModel(foo="bar")
     assert str(model) == "BasicModel(foo='bar')"

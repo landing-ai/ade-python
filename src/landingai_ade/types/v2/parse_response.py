@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Dict, List, Union, Optional
+
+from pydantic import StrictInt, StrictStr, StrictBool, StrictFloat
 
 from ..._models import BaseModel
 
@@ -43,6 +45,13 @@ class V2ParseMetadata(BaseModel):
     failed_pages: Optional[List[int]] = None
     duration_ms: Optional[int] = None
     billing: Optional[V2ParseBilling] = None
+    # The name of the parsed document: the uploaded file's name, or the name taken
+    # from `document_url`. `None` when the document has no name. Under zero data
+    # retention, also `None` when every page failed or the result was delivered to
+    # `output_save_url`.
+    filename: Optional[str] = None
+    # The ID of the organization that sent the request.
+    org_id: Optional[str] = None
 
 
 # --- per-node spatial grounding ------------------------------------------------
@@ -82,6 +91,11 @@ class V2ParseNodeGrounding(BaseModel):
     # word — so a word is only as trustworthy as its weakest character. Omitted on
     # node-level grounding and on models that ground at line granularity.
     confidence: Optional[float] = None
+    # Spreadsheets only: the Excel-style reference of the content, including the
+    # sheet name -- `Sales!C5` for a cell, `Sales!C5:F20` for a table, or the
+    # anchor cell (`Sales!B2`) for content parsed out of an embedded image. Stable
+    # across re-parses of the same file. Omitted for page-based documents.
+    address: Optional[str] = None
 
 
 # --- `structure`: the logical document tree ------------------------------------
@@ -117,6 +131,12 @@ class V2ParseElement(BaseModel):
     col: Optional[int] = None
     colspan: Optional[int] = None
     rowspan: Optional[int] = None
+    # The model's classifier answers for this element, each with its confidence
+    # in `[0, 1]` -- for example `handwritten` on `text`, `field_class` on `field`,
+    # or `stroke_class` on `stroke`. Present only on models that classify elements.
+    # Strict members so each value keeps its JSON type on Pydantic v1 too, which
+    # would otherwise coerce it to the first member that accepts it.
+    attributes: Optional[Dict[str, Union[StrictBool, StrictInt, StrictFloat, StrictStr]]] = None
 
 
 class V2ParsePage(BaseModel):
@@ -131,7 +151,9 @@ class V2ParsePage(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
     dpi: Optional[int] = None
-    # The page's spatial data (`{page, range, box}`); `box` is the full page.
+    # The page's spatial data (`{page, range, box}`); `box` is the full page. On a
+    # `sheet` node, `page` and `box` are `None` and `range` covers the sheet's
+    # content in the top-level `markdown`.
     grounding: Optional[V2ParseNodeGrounding] = None
     # This page's slice of the top-level `markdown`; only when
     # `options.inline_markdown` is true.
@@ -139,6 +161,9 @@ class V2ParsePage(BaseModel):
     status: str = "ok"
     reason: Optional[str] = None
     children: List[V2ParseElement] = []
+    # The sheet name, present only on a `sheet` node (one sheet of a parsed
+    # spreadsheet). Omitted on a `page` node.
+    id: Optional[str] = None
 
 
 class V2ParseStructure(BaseModel):

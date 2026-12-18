@@ -105,9 +105,16 @@ class BaseModel(pydantic.BaseModel):
 
         class Config(pydantic.BaseConfig):  # pyright: ignore[reportDeprecated]
             extra: Any = pydantic.Extra.allow  # type: ignore
+            # Accept field names as well as API aliases, so a model dumped by field name
+            # (e.g. `class_`) validates again.
+            allow_population_by_field_name: bool = True
     else:
         model_config: ClassVar[ConfigDict] = ConfigDict(
-            extra="allow", defer_build=coerce_boolean(os.environ.get("DEFER_PYDANTIC_BUILD", "true"))
+            extra="allow",
+            # Accept field names as well as API aliases, so a model dumped by field name
+            # (e.g. `class_`) validates again.
+            populate_by_name=True,
+            defer_build=coerce_boolean(os.environ.get("DEFER_PYDANTIC_BUILD", "true")),
         )
 
     def to_dict(
@@ -210,6 +217,7 @@ class BaseModel(pydantic.BaseModel):
         if _fields_set is None:
             _fields_set = set()
 
+        consumed_keys: set[str] = set()
         model_fields = get_model_fields(__cls)
         for name, field in model_fields.items():
             key = field.alias
@@ -219,6 +227,7 @@ class BaseModel(pydantic.BaseModel):
             if key in values:
                 fields_values[name] = _construct_field(value=values[key], field=field, key=key)
                 _fields_set.add(name)
+                consumed_keys.add(key)
             else:
                 fields_values[name] = field_get_default(field)
 
@@ -226,7 +235,9 @@ class BaseModel(pydantic.BaseModel):
 
         _extra = {}
         for key, value in values.items():
-            if key not in model_fields:
+            # A key that populated a field by its alias (e.g. `class` for `class_`) is not an
+            # extra; keeping it would serialize the value twice.
+            if key not in model_fields and key not in consumed_keys:
                 parsed = construct_type(value=value, type_=extra_field_type) if extra_field_type is not None else value
 
                 if PYDANTIC_V1:

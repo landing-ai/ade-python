@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing_extensions import Literal
 
-import httpx
+import httpx2
 
 __all__ = [
     "BadRequestError",
@@ -22,7 +22,7 @@ class LandingAiadeError(Exception):
 
 class APIError(LandingAiadeError):
     message: str
-    request: httpx.Request
+    request: httpx2.Request
 
     body: object | None
     """The API response body.
@@ -35,7 +35,7 @@ class APIError(LandingAiadeError):
     If there was no response associated with this error then it will be `None`.
     """
 
-    def __init__(self, message: str, request: httpx.Request, *, body: object | None) -> None:  # noqa: ARG002
+    def __init__(self, message: str, request: httpx2.Request, *, body: object | None) -> None:  # noqa: ARG002
         super().__init__(message)
         self.request = request
         self.message = message
@@ -43,10 +43,10 @@ class APIError(LandingAiadeError):
 
 
 class APIResponseValidationError(APIError):
-    response: httpx.Response
+    response: httpx2.Response
     status_code: int
 
-    def __init__(self, response: httpx.Response, body: object | None, *, message: str | None = None) -> None:
+    def __init__(self, response: httpx2.Response, body: object | None, *, message: str | None = None) -> None:
         super().__init__(message or "Data returned by API invalid for expected schema.", response.request, body=body)
         self.response = response
         self.status_code = response.status_code
@@ -55,22 +55,22 @@ class APIResponseValidationError(APIError):
 class APIStatusError(APIError):
     """Raised when an API response has a status code of 4xx or 5xx."""
 
-    response: httpx.Response
+    response: httpx2.Response
     status_code: int
 
-    def __init__(self, message: str, *, response: httpx.Response, body: object | None) -> None:
+    def __init__(self, message: str, *, response: httpx2.Response, body: object | None) -> None:
         super().__init__(message, response.request, body=body)
         self.response = response
         self.status_code = response.status_code
 
 
 class APIConnectionError(APIError):
-    def __init__(self, *, message: str = "Connection error.", request: httpx.Request) -> None:
+    def __init__(self, *, message: str = "Connection error.", request: httpx2.Request) -> None:
         super().__init__(message, request, body=None)
 
 
 class APITimeoutError(APIConnectionError):
-    def __init__(self, request: httpx.Request) -> None:
+    def __init__(self, request: httpx2.Request) -> None:
         super().__init__(message="Request timed out.", request=request)
 
 

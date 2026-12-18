@@ -32,8 +32,13 @@ class Job(BaseModel):
     created_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     progress: Optional[float] = None
-    # Populated on completion: V2ParseResponse for parse jobs, V2ExtractResult for extract jobs.
+    # Populated on completion: V2ParseResponse for parse jobs, V2ExtractResult for extract jobs,
+    # V2RecipeRunResult for recipe jobs.
     result: Optional[object] = None
+    # Why a `processing` job is waiting, when it is: `rate_limited` means the job is queued
+    # until your plan's rate limit has room for it (this can appear up to a minute after the
+    # wait starts). `None` when the job is not waiting. Reported on extract jobs.
+    pending_reason: Optional[str] = None
     error: Optional[JobError] = None
     # The result's metadata block (billing included), surfaced top-level only when
     # `output_save_url` was set: the content was delivered to `output_url` instead of

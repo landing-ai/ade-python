@@ -4,11 +4,11 @@ import json
 from typing import Any, Dict, Optional
 from pathlib import Path
 
-import httpx
-import respx
+import httpx2
 import pytest
 
 from landingai_ade import LandingAIADE, UnprocessableEntityError
+from tests.mock_api import MockAPI
 from landingai_ade.types.v2 import Job, JobStatus, V2ParseResponse
 from landingai_ade.lib.v2_errors import V2SyncTimeoutError
 
@@ -165,10 +165,11 @@ INLINE_PARSE_BODY: Dict[str, Any] = {
 }
 
 
-@respx.mock
-def test_parse_sync_ok_routes_to_v2_and_sends_options_json() -> None:
+def test_parse_sync_ok_routes_to_v2_and_sends_options_json(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
     result = client.v2.parse(document=b"pdf", model="dpt-3-latest", options={"foo": "bar"})
     assert isinstance(result, V2ParseResponse)
     assert result.markdown == "# Hello"
@@ -177,10 +178,11 @@ def test_parse_sync_ok_routes_to_v2_and_sends_options_json() -> None:
     assert b'{"foo": "bar"}' in sent or b'"foo"' in sent
 
 
-@respx.mock
-def test_parse_sync_omits_unset_fields_from_multipart_body() -> None:
+def test_parse_sync_omits_unset_fields_from_multipart_body(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
     client.v2.parse(document=b"pdf")
     # Unset `Omit`/`NotGiven` sentinels must never leak into the multipart
     # body as literal `"<...Omit object...>"` / `"NOT_GIVEN"` form fields.
@@ -193,13 +195,14 @@ def test_parse_sync_omits_unset_fields_from_multipart_body() -> None:
     assert b"password" not in sent
 
 
-@respx.mock
-def test_parse_sync_omits_explicit_none_fields_from_multipart_body() -> None:
+def test_parse_sync_omits_explicit_none_fields_from_multipart_body(mock_api: MockAPI) -> None:
     # `is_given(None)` is True (it only filters the `omit`/`not_given` sentinels),
     # so an explicit `None` for an optional field must be dropped by hand -- it
     # must never leak into the multipart body as a literal "None"/"null" field.
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
     client.v2.parse(document=b"x", document_url=None, model=None, options=None, password=None)
     sent = route.calls.last.request.content
     assert b"document_url" not in sent
@@ -210,27 +213,29 @@ def test_parse_sync_omits_explicit_none_fields_from_multipart_body() -> None:
     assert b"None" not in sent
 
 
-@respx.mock
-def test_parse_sync_folds_password_into_options() -> None:
+def test_parse_sync_folds_password_into_options(mock_api: MockAPI) -> None:
     # The gateway reads the document password from `options.password`; the kwarg lands
     # there and ONLY there. A second top-level copy (which the 2026-07-13 spec had, and
     # no snapshot since) would double the secret's exposure and could disagree with the
     # copy in `options` -- see `_build_parse_body`. ade-typescript asserts the same.
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
     client.v2.parse(document=b"pdf", password="hunter2")
     sent = route.calls.last.request.content
     assert b'{"password": "hunter2"}' in sent
     assert multipart_field(sent, "password") is None
 
 
-@respx.mock
-def test_parse_sync_merges_password_into_existing_options() -> None:
+def test_parse_sync_merges_password_into_existing_options(mock_api: MockAPI) -> None:
     # `password` merges into a caller-supplied `options` (dict or JSON string)
     # without clobbering its other keys; an explicit `options["password"]` wins
     # over the kwarg.
     client = LandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
 
     client.v2.parse(document=b"pdf", options={"pages": [1]}, password="pw")
     sent = route.calls.last.request.content
@@ -270,7 +275,6 @@ def test_parse_sync_merges_password_into_existing_options() -> None:
     assert multipart_field(sent, "password") is None
 
 
-@respx.mock
 @pytest.mark.parametrize(
     ("bad", "match"),
     [
@@ -286,6 +290,7 @@ def test_parse_sync_merges_password_into_existing_options() -> None:
         ([("a", 1)], "Unsupported options type"),
     ],
 )
+@pytest.mark.usefixtures("mock_api")
 def test_parse_sync_rejects_options_that_is_not_a_json_object(bad: object, match: str) -> None:
     # `options` is a JSON object per the contract; decoding a non-object is a caller
     # mistake, so name the field rather than guess at it. No route is registered on
@@ -296,7 +301,7 @@ def test_parse_sync_rejects_options_that_is_not_a_json_object(bad: object, match
         client.v2.parse(document=b"pdf", options=bad, password="kwarg-only")  # type: ignore[arg-type]
 
 
-@respx.mock
+@pytest.mark.usefixtures("mock_api")
 def test_parse_sync_malformed_options_json_raises_json_decode_error() -> None:
     # Malformed JSON still surfaces as the error `json.loads` raises, matching
     # `coerce_schema_to_dict`. Note this is a ValueError while the non-object rejections
@@ -307,15 +312,16 @@ def test_parse_sync_malformed_options_json_raises_json_decode_error() -> None:
         client.v2.parse(document=b"pdf", options="garbage", password="kwarg-only")
 
 
-@respx.mock
 @pytest.mark.asyncio
-async def test_async_parse_gives_options_password_precedence() -> None:
+async def test_async_parse_gives_options_password_precedence(mock_api: MockAPI) -> None:
     # The async resources share `_build_parse_body`, but nothing pinned that -- the
     # precedence rule has to hold on all four call sites, not just the sync two.
     from landingai_ade import AsyncLandingAIADE
 
     client = AsyncLandingAIADE(apikey=APIKEY, environment="production")
-    route = respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse").mock(
+        return_value=httpx2.Response(200, json=PARSE_BODY)
+    )
     await client.v2.parse(document=b"pdf", options={"password": "explicit"}, password="kwarg-only")
     sent = route.calls.last.request.content
     assert b'"password": "explicit"' in sent
@@ -327,8 +333,7 @@ async def test_async_parse_gives_options_password_precedence() -> None:
     "code",
     ["password_unsupported_content_type", "encrypted_pdf_wrong_password", "encrypted_pdf_password_required"],
 )
-@respx.mock
-def test_parse_sync_surfaces_encrypted_pdf_error_code(code: str) -> None:
+def test_parse_sync_surfaces_encrypted_pdf_error_code(mock_api: MockAPI, code: str) -> None:
     # `options.password` is a genuinely supported option (an earlier snapshot
     # documented it as unimplemented, so ANY value 422'd). The three documented
     # password failures each come back as a 422 whose `ErrorResponse` body carries
@@ -337,21 +342,20 @@ def test_parse_sync_surfaces_encrypted_pdf_error_code(code: str) -> None:
     # so the code itself is pinned here against a controlled response.
     client = LandingAIADE(apikey=APIKEY, environment="production")
     body: Dict[str, Any] = {"code": code, "message": "the document could not be decrypted"}
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(422, json=body))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(422, json=body))
     # `UnprocessableEntityError` pins the 422 (its `status_code` is `Literal[422]`).
     with pytest.raises(UnprocessableEntityError) as excinfo:
         client.v2.parse(document=b"pdf", password="hunter2")
     assert excinfo.value.response.json() == body
 
 
-@respx.mock
-def test_parse_job_create_surfaces_encrypted_pdf_error_code() -> None:
+def test_parse_job_create_surfaces_encrypted_pdf_error_code(mock_api: MockAPI) -> None:
     # `/v2/parse/jobs` carries the same `options.password` contract, including the
     # omitted-password case for a locked PDF, so the documented code must surface
     # identically on the async route.
     client = LandingAIADE(apikey=APIKEY, environment="production")
     body: Dict[str, Any] = {"code": "encrypted_pdf_password_required", "message": "password required"}
-    respx.post("https://api.ade.landing.ai/v2/parse/jobs").mock(return_value=httpx.Response(422, json=body))
+    mock_api.post("https://api.ade.landing.ai/v2/parse/jobs").mock(return_value=httpx2.Response(422, json=body))
     with pytest.raises(UnprocessableEntityError) as excinfo:
         client.v2.parse_jobs.create(document=b"pdf")
     assert excinfo.value.response.json() == body
@@ -391,11 +395,10 @@ def test_parse_job_create_sends_service_tier(monkeypatch: pytest.MonkeyPatch) ->
     assert "priority" not in captured["body"]
 
 
-@respx.mock
-def test_parse_job_list_status_none_omits_query_param() -> None:
+def test_parse_job_list_status_none_omits_query_param(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(200, json={"jobs": [], "has_more": False})
+    route = mock_api.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(200, json={"jobs": [], "has_more": False})
     )
     client.v2.parse_jobs.list(status=None)
     assert "status" not in route.calls.last.request.url.params
@@ -423,36 +426,33 @@ def test_parse_job_list_status_none_excluded_from_query_dict(monkeypatch: pytest
     assert captured["params"].get("status") == "completed"
 
 
-@respx.mock
-def test_parse_job_list_status_given_includes_query_param() -> None:
+def test_parse_job_list_status_given_includes_query_param(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(200, json={"jobs": [], "has_more": False})
+    route = mock_api.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(200, json={"jobs": [], "has_more": False})
     )
     client.v2.parse_jobs.list(status="completed")
     assert route.calls.last.request.url.params["status"] == "completed"
 
 
-@respx.mock
-def test_parse_sync_206_returns_response_with_failed_pages() -> None:
+def test_parse_sync_206_returns_response_with_failed_pages(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
     body: Dict[str, Any] = dict(PARSE_BODY)
     metadata: Dict[str, Any] = dict(PARSE_BODY["metadata"])
     metadata["failed_pages"] = [3]
     body["metadata"] = metadata
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(206, json=body))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(206, json=body))
     result = client.v2.parse(document=b"pdf")
     assert result.metadata is not None and result.metadata.failed_pages == [3]
 
 
-@respx.mock
-def test_parse_sync_typed_structure_and_grounding() -> None:
+def test_parse_sync_typed_structure_and_grounding(mock_api: MockAPI) -> None:
     # The gateway now returns a typed ParseResponse; `structure` and `grounding`
     # deserialize into typed models with attribute access, not raw dicts.
     from landingai_ade.types.v2 import V2ParseGrounding, V2ParseStructure
 
     client = LandingAIADE(apikey=APIKEY)
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=RICH_PARSE_BODY))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=RICH_PARSE_BODY))
     result = client.v2.parse(document=b"pdf")
 
     assert isinstance(result.structure, V2ParseStructure)
@@ -472,8 +472,7 @@ def test_parse_sync_typed_structure_and_grounding() -> None:
     assert g_table.children is not None and g_table.children[0].box == [12, 42, 100, 80]
 
 
-@respx.mock
-def test_parse_sync_inline_grounding_structure() -> None:
+def test_parse_sync_inline_grounding_structure(mock_api: MockAPI) -> None:
     # The current gateway returns per-node `grounding` ({page, range, box}) inline
     # on `structure`, `atomic_grounding` on leaves, and the renamed metadata
     # fields; all deserialize into typed models with attribute access.
@@ -485,7 +484,7 @@ def test_parse_sync_inline_grounding_structure() -> None:
     )
 
     client = LandingAIADE(apikey=APIKEY)
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=INLINE_PARSE_BODY))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=INLINE_PARSE_BODY))
     result = client.v2.parse(document=b"pdf")
 
     assert isinstance(result.structure, V2ParseStructure)
@@ -514,13 +513,12 @@ def test_parse_sync_inline_grounding_structure() -> None:
     assert result.metadata.openapi_spec is not None
 
 
-@respx.mock
-def test_parse_job_get_result_envelope_and_error() -> None:
+def test_parse_job_get_result_envelope_and_error(mock_api: MockAPI) -> None:
     # Current parse-job GET carries the response under `result` (not legacy `data`)
     # and reports failure via a structured `error` {code, message}.
     client = LandingAIADE(apikey=APIKEY)
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
-        return_value=httpx.Response(
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
+        return_value=httpx2.Response(
             200,
             json={
                 "job_id": "p1",
@@ -537,8 +535,8 @@ def test_parse_job_get_result_envelope_and_error() -> None:
     assert isinstance(job.result, V2ParseResponse)
     assert job.result.markdown == "# Hello"
 
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p2").mock(
-        return_value=httpx.Response(
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p2").mock(
+        return_value=httpx2.Response(
             200,
             json={"job_id": "p2", "status": "failed", "error": {"code": "bad_pdf", "message": "boom"}},
         )
@@ -549,14 +547,13 @@ def test_parse_job_get_result_envelope_and_error() -> None:
     assert failed.result is None
 
 
-@respx.mock
-def test_parse_job_list_sends_page_size_as_camel_case() -> None:
+def test_parse_job_list_sends_page_size_as_camel_case(mock_api: MockAPI) -> None:
     # The spec renamed the list query parameter `page_size` -> `pageSize`. The
     # `page_size` keyword is unchanged (surface-locked); only the wire name moved,
     # so the old snake_case key must not be sent alongside it.
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(200, json={"jobs": [], "has_more": False})
+    route = mock_api.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(200, json={"jobs": [], "has_more": False})
     )
     client.v2.parse_jobs.list(page=1, page_size=5)
     params = route.calls.last.request.url.params
@@ -565,12 +562,11 @@ def test_parse_job_list_sends_page_size_as_camel_case() -> None:
     assert "page_size" not in params
 
 
-@respx.mock
-def test_parse_job_list_carries_page_envelope() -> None:
+def test_parse_job_list_carries_page_envelope(mock_api: MockAPI) -> None:
     # The current list envelope exposes `page` / `page_size` (org_id was dropped).
     client = LandingAIADE(apikey=APIKEY)
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(
             200,
             json={
                 "jobs": [{"job_id": "p1", "status": "completed", "version": "dpt-3"}],
@@ -585,8 +581,7 @@ def test_parse_job_list_carries_page_envelope() -> None:
     assert jobs.page == 0 and jobs.page_size == 20 and jobs.has_more is False
 
 
-@respx.mock
-def test_parse_sync_tolerates_unknown_element_type_and_extra_keys() -> None:
+def test_parse_sync_tolerates_unknown_element_type_and_extra_keys(mock_api: MockAPI) -> None:
     # Novel element `type` values and extra keys must not break deserialization
     # (`type` is a permissive str; BaseModel retains extra keys).
     client = LandingAIADE(apikey=APIKEY)
@@ -609,7 +604,7 @@ def test_parse_sync_tolerates_unknown_element_type_and_extra_keys() -> None:
         },
         "grounding": {"type": "document", "children": []},
     }
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=body))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=body))
     result = client.v2.parse(document=b"pdf")
     assert result.structure is not None
     page = result.structure.children[0]
@@ -618,53 +613,48 @@ def test_parse_sync_tolerates_unknown_element_type_and_extra_keys() -> None:
     assert page.to_dict()["future_field"] == 7
 
 
-@respx.mock
-def test_parse_sync_504_raises_v2_sync_timeout() -> None:
+def test_parse_sync_504_raises_v2_sync_timeout(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY, max_retries=0)
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(504, json={"detail": "x"}))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(504, json={"detail": "x"}))
     with pytest.raises(V2SyncTimeoutError):
         client.v2.parse(document=b"pdf")
 
 
-@respx.mock
-def test_parse_save_to_writes_file(tmp_path: Path) -> None:
+def test_parse_save_to_writes_file(mock_api: MockAPI, tmp_path: Path) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=PARSE_BODY))
     client.v2.parse(document=b"pdf", save_to=str(tmp_path))
     written = list(tmp_path.glob("*.json"))
     assert written and json.loads(written[0].read_text())["markdown"] == "# Hello"
 
 
-@respx.mock
 @pytest.mark.asyncio
-async def test_async_parse_sync_ok() -> None:
+async def test_async_parse_sync_ok(mock_api: MockAPI) -> None:
     from landingai_ade import AsyncLandingAIADE
 
     client = AsyncLandingAIADE(apikey=APIKEY, environment="production")
-    respx.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx.Response(200, json=PARSE_BODY))
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=PARSE_BODY))
     result = await client.v2.parse(document=b"pdf")
     assert isinstance(result, V2ParseResponse)
     assert result.markdown == "# Hello"
 
 
-@respx.mock
-def test_parse_job_create_normalizes_envelope() -> None:
+def test_parse_job_create_normalizes_envelope(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    respx.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(202, json={"job_id": "p1", "status": "pending", "received_at": 1700000000})
+    mock_api.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(202, json={"job_id": "p1", "status": "pending", "received_at": 1700000000})
     )
     job = client.v2.parse_jobs.create(document=b"pdf", service_tier="priority")
     assert isinstance(job, Job)
     assert job.job_id == "p1" and job.status is JobStatus.PENDING
 
 
-@respx.mock
-def test_parse_job_create_folds_password_into_options() -> None:
+def test_parse_job_create_folds_password_into_options(mock_api: MockAPI) -> None:
     # The jobs route shares `_build_parse_body`, so `password` must reach
     # `options.password` there too.
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(202, json={"job_id": "p1", "status": "pending"})
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(202, json={"job_id": "p1", "status": "pending"})
     )
     client.v2.parse_jobs.create(document=b"pdf", password="hunter2")
     sent = route.calls.last.request.content
@@ -672,8 +662,7 @@ def test_parse_job_create_folds_password_into_options() -> None:
     assert multipart_field(sent, "password") is None  # `options` only, like the sync route
 
 
-@respx.mock
-def test_parse_job_create_gives_options_password_precedence() -> None:
+def test_parse_job_create_gives_options_password_precedence(mock_api: MockAPI) -> None:
     # The precedence rule is part of the contract, not an accident of the sync route:
     # `password` is shorthand for `options["password"]`, so the explicit field wins
     # here too. ade-typescript's `buildParseForm` breaks the tie the same way -- it
@@ -681,8 +670,8 @@ def test_parse_job_create_gives_options_password_precedence() -> None:
     # depending on the SDK, and the losing one only ever surfaced as a 422
     # `encrypted_pdf_wrong_password` naming no cause.
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(202, json={"job_id": "p2", "status": "pending"})
+    route = mock_api.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(202, json={"job_id": "p2", "status": "pending"})
     )
     client.v2.parse_jobs.create(document=b"pdf", options={"password": "explicit"}, password="kwarg-only")
     sent = route.calls.last.request.content
@@ -691,11 +680,10 @@ def test_parse_job_create_gives_options_password_precedence() -> None:
     assert multipart_field(sent, "password") is None
 
 
-@respx.mock
-def test_parse_job_get_completed_has_typed_result() -> None:
+def test_parse_job_get_completed_has_typed_result(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
-        return_value=httpx.Response(
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
+        return_value=httpx2.Response(
             200,
             json={"job_id": "p1", "status": "completed", "created_at": 1700000000, "data": PARSE_BODY},
         )
@@ -706,8 +694,7 @@ def test_parse_job_get_completed_has_typed_result() -> None:
     assert job.result.markdown == "# Hello"
 
 
-@respx.mock
-def test_parse_job_get_206_partial_returns_result() -> None:
+def test_parse_job_get_206_partial_returns_result(mock_api: MockAPI) -> None:
     # Per the V2 spec, GET /v2/parse/jobs/{id} can return 206 (partial success).
     # 206 is a 2xx, so the base client treats it as success and the envelope is
     # normalized like any completed job.
@@ -716,8 +703,8 @@ def test_parse_job_get_206_partial_returns_result() -> None:
     metadata: Dict[str, Any] = dict(PARSE_BODY["metadata"])
     metadata["failed_pages"] = [2]
     body["metadata"] = metadata
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
-        return_value=httpx.Response(206, json={"job_id": "p1", "status": "completed", "data": body})
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
+        return_value=httpx2.Response(206, json={"job_id": "p1", "status": "completed", "data": body})
     )
     job = client.v2.parse_jobs.get("p1")
     assert job.status is JobStatus.COMPLETED
@@ -725,30 +712,28 @@ def test_parse_job_get_206_partial_returns_result() -> None:
     assert job.result.metadata is not None and job.result.metadata.failed_pages == [2]
 
 
-@respx.mock
-def test_parse_job_get_404_raises_not_found() -> None:
+def test_parse_job_get_404_raises_not_found(mock_api: MockAPI) -> None:
     from landingai_ade import NotFoundError
 
     client = LandingAIADE(apikey=APIKEY, max_retries=0)
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/missing").mock(
-        return_value=httpx.Response(404, json={"detail": "not found"})
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/missing").mock(
+        return_value=httpx2.Response(404, json={"detail": "not found"})
     )
     with pytest.raises(NotFoundError):
         client.v2.parse_jobs.get("missing")
 
 
-@respx.mock
+@pytest.mark.usefixtures("mock_api")
 def test_parse_job_get_empty_job_id_raises() -> None:
     client = LandingAIADE(apikey=APIKEY)
     with pytest.raises(ValueError):
         client.v2.parse_jobs.get("")
 
 
-@respx.mock
-def test_parse_job_list_carries_envelope() -> None:
+def test_parse_job_list_carries_envelope(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(
             200,
             json={"jobs": [{"job_id": "p1", "status": "completed"}], "org_id": "o1", "has_more": True},
         )
@@ -758,31 +743,29 @@ def test_parse_job_list_carries_envelope() -> None:
     assert jobs.has_more is True and jobs.org_id == "o1"
 
 
-@respx.mock
-def test_parse_job_wait_polls_until_completed() -> None:
+def test_parse_job_wait_polls_until_completed(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
     responses = [
-        httpx.Response(200, json={"job_id": "p1", "status": "processing", "progress": 0.5}),
-        httpx.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY}),
+        httpx2.Response(200, json={"job_id": "p1", "status": "processing", "progress": 0.5}),
+        httpx2.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY}),
     ]
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(side_effect=responses)
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(side_effect=responses)
     # inject fake clock so no real time passes
     ticks = iter([0.0, 0.0, 0.1, 0.2, 0.3])
     job = client.v2.parse_jobs.wait("p1", timeout=30, poll_interval=0.01, _monotonic=lambda: next(ticks))
     assert job.status is JobStatus.COMPLETED
 
 
-@respx.mock
 @pytest.mark.asyncio
-async def test_async_parse_job_create_and_get() -> None:
+async def test_async_parse_job_create_and_get(mock_api: MockAPI) -> None:
     from landingai_ade import AsyncLandingAIADE
 
     client = AsyncLandingAIADE(apikey=APIKEY)
-    respx.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
-        return_value=httpx.Response(202, json={"job_id": "p1", "status": "pending"})
+    mock_api.post("https://api.ade.landing.ai/v2/parse/jobs").mock(
+        return_value=httpx2.Response(202, json={"job_id": "p1", "status": "pending"})
     )
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
-        return_value=httpx.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY})
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(
+        return_value=httpx2.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY})
     )
     created = await client.v2.parse_jobs.create(document=b"pdf")
     assert created.status is JobStatus.PENDING
@@ -792,17 +775,73 @@ async def test_async_parse_job_create_and_get() -> None:
     assert fetched.result.markdown == "# Hello"
 
 
-@respx.mock
 @pytest.mark.asyncio
-async def test_async_parse_job_wait_polls_until_completed() -> None:
+async def test_async_parse_job_wait_polls_until_completed(mock_api: MockAPI) -> None:
     from landingai_ade import AsyncLandingAIADE
 
     client = AsyncLandingAIADE(apikey=APIKEY)
     responses = [
-        httpx.Response(200, json={"job_id": "p1", "status": "processing", "progress": 0.5}),
-        httpx.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY}),
+        httpx2.Response(200, json={"job_id": "p1", "status": "processing", "progress": 0.5}),
+        httpx2.Response(200, json={"job_id": "p1", "status": "completed", "data": PARSE_BODY}),
     ]
-    respx.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(side_effect=responses)
+    mock_api.get("https://api.ade.landing.ai/v2/parse/jobs/p1").mock(side_effect=responses)
     ticks = iter([0.0, 0.0, 0.1, 0.2, 0.3])
     job = await client.v2.parse_jobs.wait("p1", timeout=30, poll_interval=0.01, _monotonic=lambda: next(ticks))
     assert job.status is JobStatus.COMPLETED
+
+
+def test_parse_sync_metadata_filename_org_id_and_spreadsheet_fields(mock_api: MockAPI) -> None:
+    # `filename`/`org_id` on metadata, `id` on a `sheet` node, `address` on a
+    # spreadsheet grounding, and per-element classifier `attributes`.
+    client = LandingAIADE(apikey=APIKEY)
+    body: Dict[str, Any] = {
+        "markdown": "| a |",
+        "metadata": {"job_id": "parse-1", "filename": "sales.xlsx", "org_id": "org-1", "failed_pages": []},
+        "structure": {
+            "type": "document",
+            "children": [
+                {
+                    "type": "sheet",
+                    "id": "Sales",
+                    "status": "ok",
+                    "grounding": {"range": {"start": 0, "end": 5}},
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "t-0",
+                            "grounding": {"range": {"start": 0, "end": 5}, "address": "Sales!A1:B2"},
+                        },
+                        {
+                            "type": "field",
+                            "id": "f-0",
+                            "attributes": {"field_class": "checkbox_on", "confidence": 0.93},
+                        },
+                    ],
+                }
+            ],
+        },
+    }
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=body))
+    resp = client.v2.parse(document=b"xlsx")
+    assert resp.metadata is not None
+    assert resp.metadata.filename == "sales.xlsx"
+    assert resp.metadata.org_id == "org-1"
+    assert resp.structure is not None
+    sheet = resp.structure.children[0]
+    assert sheet.type == "sheet" and sheet.id == "Sales"
+    assert sheet.grounding is not None and sheet.grounding.page is None and sheet.grounding.box is None
+    table, field = sheet.children
+    assert table.grounding is not None and table.grounding.address == "Sales!A1:B2"
+    assert field.attributes == {"field_class": "checkbox_on", "confidence": 0.93}
+
+
+def test_parse_sync_new_optional_fields_absent_are_none(mock_api: MockAPI) -> None:
+    client = LandingAIADE(apikey=APIKEY)
+    mock_api.post("https://api.ade.landing.ai/v2/parse").mock(return_value=httpx2.Response(200, json=RICH_PARSE_BODY))
+    resp = client.v2.parse(document=b"pdf")
+    assert resp.metadata is not None
+    assert resp.metadata.filename is None and resp.metadata.org_id is None
+    assert resp.structure is not None
+    page = resp.structure.children[0]
+    assert page.id is None
+    assert all(el.attributes is None for el in page.children)

@@ -2,6 +2,13 @@ name: PR Gates
 on:
   pull_request:
     branches: [main]
+    # labeled/unlabeled so `breaking-change-approved` takes effect when it changes: a re-run replays
+    # the original event and its old label list, so it would not see the label.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+# Read-only by default; a job that needs more asks for it.
+permissions:
+  contents: read
 
 jobs:
   surface-lock:
@@ -11,51 +18,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0     # tags for the release-tag baseline
-      - name: Install Rye
-        run: |
-          curl -sSf https://rye.astral.sh/get | bash
-          echo "$HOME/.rye/shims" >> "$GITHUB_PATH"
-        env:
-          RYE_VERSION: '0.44.0'
-          RYE_INSTALL_OPTION: '--yes'
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.6'
+          enable-cache: false
       - name: Install dependencies
-        run: rye sync --all-features
+        run: uv sync --locked --all-extras
       - name: Surface lock (no breaking change to released API)
-        run: ./scripts/spec-sync/surface-lock.sh
+        run: ./scripts/surface-lock.sh
 
-  contract-tests:
-    # Only spec-sync PRs are gated on the live staging API. Gating *every* PR would let a
-    # staging outage or transient 5xx block all merges repo-wide. Keep this job OUT of the
-    # required-checks list for ordinary PRs (it is skipped there); require it only where it runs.
-    if: startsWith(github.head_ref, 'spec-sync/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # This job runs AI-authored code (the spec-sync AI commit edits src/ + tests/, and the contract
-    # test imports the SDK) WITH the staging key in env. A prompt injected via the fetched spec could
-    # therefore try to exfiltrate the key when the gate runs — before human review of the PR. Gating
-    # the job on a protected Environment pauses it for a required reviewer, so the key is only exposed
-    # after a human has inspected the diff. REQUIRED SETUP: in repo Settings -> Environments, create
-    # `spec-sync-contract` with required reviewers; the key should live as an environment secret (or
-    # be a short-lived/least-privilege staging credential). Until that protection is configured this
-    # line is a no-op and the job runs unprotected.
-    environment: spec-sync-contract
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install Rye
-        run: |
-          curl -sSf https://rye.astral.sh/get | bash
-          echo "$HOME/.rye/shims" >> "$GITHUB_PATH"
-        env:
-          RYE_VERSION: '0.44.0'
-          RYE_INSTALL_OPTION: '--yes'
-      - name: Install dependencies
-        run: rye sync --all-features
-      - name: Contract tests vs staging
-        env:
-          LANDINGAI_ADE_STAGING_APIKEY: ${{ secrets.LANDINGAI_ADE_STAGING_APIKEY }}
-        # -n 0 forces serial execution: these hit the live API, and the repo's default
-        # `-n auto` (xdist) would run them in parallel, inviting flakiness/rate-limits.
-        run: rye run pytest tests/contract -m contract -n 0 -v

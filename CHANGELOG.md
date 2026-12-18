@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.0 (2026-12-17)
+
+Full Changelog: [v1.18.1...v2.0.0](https://github.com/landing-ai/ade-python/compare/v1.18.1...v2.0.0)
+
+### Features
+
+* use httpx2 as the HTTP client and remove the aiohttp backend
+* **v2:** add async recipes jobs client and v2 metadata fields
+
+### Bug Fixes
+
+* keep `DefaultAioHttpClient` as a deprecated alias of `DefaultAsyncHttpxClient`
+* **v2:** treat a single tuple passed as recipes `documents` as one file
+* **models:** serialize an aliased field once and accept its field name
+* send split_class and classes as JSON-string form fields
+
+### Chores
+
+* move from Rye to uv
+
+### Documentation
+
+* update the contributing guide and API reference
+
+### Build System
+
+* **deps:** update dependencies with known vulnerabilities
+* drop support for Python 3.9 and 3.10, which reached end of life
+* publish to PyPI with trusted publishing and signed attestations
+
 ## 1.18.1 (2026-09-17)
 
 Full Changelog: [v1.18.0...v1.18.1](https://github.com/landing-ai/ade-python/compare/v1.18.0...v1.18.1)

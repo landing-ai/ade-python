@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Mapping, Optional, cast
 from typing_extensions import Literal
 
-import httpx
+import httpx2
 
 from ..types import parse_job_list_params, parse_job_create_params
 from .._files import deepcopy_with_paths
@@ -60,7 +60,7 @@ class ParseJobsResource(SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobCreateResponse:
         """
         Parse documents asynchronously.
@@ -143,7 +143,7 @@ class ParseJobsResource(SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobListResponse:
         """List all async parse jobs associated with your API key.
 
@@ -195,7 +195,7 @@ class ParseJobsResource(SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobGetResponse:
         """
         Get the status for an async parse job.
@@ -259,7 +259,7 @@ class AsyncParseJobsResource(AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobCreateResponse:
         """
         Parse documents asynchronously.
@@ -342,7 +342,7 @@ class AsyncParseJobsResource(AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobListResponse:
         """List all async parse jobs associated with your API key.
 
@@ -394,7 +394,7 @@ class AsyncParseJobsResource(AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseJobGetResponse:
         """
         Get the status for an async parse job.

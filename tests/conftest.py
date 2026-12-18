@@ -4,12 +4,12 @@ import os
 import logging
 from typing import TYPE_CHECKING, Iterator, AsyncIterator
 
-import httpx
 import pytest
 from pytest_asyncio import is_async_test
 
-from landingai_ade import LandingAIADE, AsyncLandingAIADE, DefaultAioHttpClient
-from landingai_ade._utils import is_dict
+from landingai_ade import LandingAIADE, AsyncLandingAIADE
+
+from .mock_api import MockAPI
 
 if TYPE_CHECKING:
     from _pytest.fixtures import FixtureRequest  # pyright: ignore[reportPrivateImportUsage]
@@ -26,19 +26,6 @@ def pytest_collection_modifyitems(items: list[pytest.Function]) -> None:
     session_scope_marker = pytest.mark.asyncio(loop_scope="session")
     for async_test in pytest_asyncio_tests:
         async_test.add_marker(session_scope_marker, append=False)
-
-    # We skip tests that use both the aiohttp client and respx_mock as respx_mock
-    # doesn't support custom transports.
-    for item in items:
-        if "async_client" not in item.fixturenames or "respx_mock" not in item.fixturenames:
-            continue
-
-        if not hasattr(item, "callspec"):
-            continue
-
-        async_client_param = item.callspec.params.get("async_client")
-        if is_dict(async_client_param) and async_client_param.get("http_client") == "aiohttp":
-            item.add_marker(pytest.mark.skip(reason="aiohttp client is not compatible with respx_mock"))
 
 
 base_url = os.environ.get("TEST_API_BASE_URL", "http://127.0.0.1:4010")
@@ -58,25 +45,19 @@ def client(request: FixtureRequest) -> Iterator[LandingAIADE]:
 
 @pytest.fixture(scope="session")
 async def async_client(request: FixtureRequest) -> AsyncIterator[AsyncLandingAIADE]:
-    param = getattr(request, "param", True)
+    strict = getattr(request, "param", True)
+    if not isinstance(strict, bool):
+        raise TypeError(f"Unexpected fixture parameter type {type(strict)}, expected {bool}")
 
-    # defaults
-    strict = True
-    http_client: None | httpx.AsyncClient = None
-
-    if isinstance(param, bool):
-        strict = param
-    elif is_dict(param):
-        strict = param.get("strict", True)
-        assert isinstance(strict, bool)
-
-        http_client_type = param.get("http_client", "httpx")
-        if http_client_type == "aiohttp":
-            http_client = DefaultAioHttpClient()
-    else:
-        raise TypeError(f"Unexpected fixture parameter type {type(param)}, expected bool or dict")
-
-    async with AsyncLandingAIADE(
-        base_url=base_url, apikey=apikey, _strict_response_validation=strict, http_client=http_client
-    ) as client:
+    async with AsyncLandingAIADE(base_url=base_url, apikey=apikey, _strict_response_validation=strict) as client:
         yield client
+
+
+@pytest.fixture
+def mock_api(request: FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[MockAPI]:
+    marker = request.node.get_closest_marker("mock_api")
+    api = MockAPI(base_url=marker.kwargs.get("base_url") if marker else None)
+    api.install(monkeypatch)
+    yield api
+    api.assert_no_failures()
+    api.assert_all_called()

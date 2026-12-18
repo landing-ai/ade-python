@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
-import httpx
-import respx
+import httpx2
 
 from landingai_ade import LandingAIADE
+from tests.mock_api import MockAPI
 from landingai_ade.types.v2 import V2GroundResult
 
 APIKEY = "My Apikey"
@@ -29,10 +29,11 @@ GROUND_BODY: Dict[str, Any] = {
 }
 
 
-@respx.mock
-def test_ground_sync_json_body() -> None:
+def test_ground_sync_json_body(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx.Response(200, json=GROUND_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/ground").mock(
+        return_value=httpx2.Response(200, json=GROUND_BODY)
+    )
     result = client.v2.ground(extraction_metadata=EXTRACTION_METADATA, structure=STRUCTURE)
     assert isinstance(result, V2GroundResult)
     assert result.metadata.job_id == "ground-1"
@@ -43,28 +44,47 @@ def test_ground_sync_json_body() -> None:
     assert route.calls.last.request.headers["content-type"].startswith("application/json")
 
 
-@respx.mock
-def test_ground_sync_parses_billing_metadata() -> None:
+def test_ground_sync_parses_billing_metadata(mock_api: MockAPI) -> None:
     client = LandingAIADE(apikey=APIKEY)
     body: Dict[str, Any] = dict(GROUND_BODY)
     metadata: Dict[str, Any] = dict(GROUND_BODY["metadata"])
     metadata["billing"] = {"service_tier": "priority", "total_credits": 2.5}
     body["metadata"] = metadata
-    respx.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx.Response(200, json=body))
+    mock_api.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx2.Response(200, json=body))
     result = client.v2.ground(extraction_metadata=EXTRACTION_METADATA, structure=STRUCTURE)
     assert result.metadata.billing is not None
     assert result.metadata.billing.service_tier == "priority"
     assert result.metadata.billing.total_credits == 2.5
 
 
-@respx.mock
-def test_ground_accepts_pydantic_structure() -> None:
+def test_ground_accepts_pydantic_structure(mock_api: MockAPI) -> None:
     # `structure` may be passed as a pydantic model (e.g. a parse response's
     # `.structure`); it is coerced to a dict on the wire.
     from landingai_ade.types.v2 import V2ParseStructure
 
     client = LandingAIADE(apikey=APIKEY)
-    route = respx.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx.Response(200, json=GROUND_BODY))
+    route = mock_api.post("https://api.ade.landing.ai/v2/ground").mock(
+        return_value=httpx2.Response(200, json=GROUND_BODY)
+    )
     client.v2.ground(extraction_metadata=EXTRACTION_METADATA, structure=V2ParseStructure())
     req = json.loads(route.calls.last.request.content)
     assert req["structure"]["type"] == "document"
+
+
+def test_ground_sync_parses_filename_and_org_id(mock_api: MockAPI) -> None:
+    client = LandingAIADE(apikey=APIKEY)
+    body: Dict[str, Any] = dict(GROUND_BODY)
+    metadata: Dict[str, Any] = dict(GROUND_BODY["metadata"])
+    metadata.update({"filename": None, "org_id": "org-1"})
+    body["metadata"] = metadata
+    mock_api.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx2.Response(200, json=body))
+    result = client.v2.ground(extraction_metadata=EXTRACTION_METADATA, structure=STRUCTURE)
+    assert result.metadata.filename is None
+    assert result.metadata.org_id == "org-1"
+
+
+def test_ground_sync_org_id_absent_is_none(mock_api: MockAPI) -> None:
+    client = LandingAIADE(apikey=APIKEY)
+    mock_api.post("https://api.ade.landing.ai/v2/ground").mock(return_value=httpx2.Response(200, json=GROUND_BODY))
+    result = client.v2.ground(extraction_metadata=EXTRACTION_METADATA, structure=STRUCTURE)
+    assert result.metadata.org_id is None

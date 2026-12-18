@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import os
+import json
 import importlib.metadata
 from typing import TYPE_CHECKING, Any, Dict, Union, Mapping, Iterable, Optional, cast
 from pathlib import Path
 from urllib.parse import urlparse
 from typing_extensions import Self, Literal, override
 
-import httpx
+import httpx2
 
 from . import _exceptions
 from ._qs import Querystring
@@ -100,6 +101,18 @@ V2_ENVIRONMENTS: Dict[str, str] = {
 }
 
 
+def _json_form_field(value: Union[str, Iterable[Any]], item_type: object) -> str:
+    """Encode a list parameter as the single JSON-string form field the V1 API parses.
+
+    Left in the body as a list, it would be form-encoded as `name[0][key]=...` fields, which the API
+    rejects with a 422. A string is taken as already-encoded JSON and sent unchanged.
+    """
+    if isinstance(value, str):
+        return value
+    # Transform first so per-field aliases and formats apply, as they would to any other body field.
+    return json.dumps(maybe_transform(list(value), item_type))
+
+
 def _get_input_filename(file_input: Union[FileTypes, Omit, None], url_input: Union[str, Omit, None]) -> str:
     """Extract base filename (without extension) from file or URL input."""
     if file_input is not None and not isinstance(file_input, Omit):
@@ -161,7 +174,7 @@ def _save_response(
 def _resolve_v2_base_url(
     environment: str | NotGiven,
     v2_base_url: str | None | NotGiven,
-    resolved_v1_base_url: str | httpx.URL,
+    resolved_v1_base_url: str | httpx2.URL,
     v1_base_url_was_explicit: bool,
 ) -> str:
     """Resolve the V2/ADE host, no trailing slash.
@@ -201,7 +214,7 @@ class LandingAIADE(SyncAPIClient):
         *,
         apikey: str | None = None,
         environment: Literal["production", "eu", "staging", "dev"] | NotGiven = not_given,
-        base_url: str | httpx.URL | None | NotGiven = not_given,
+        base_url: str | httpx2.URL | None | NotGiven = not_given,
         v2_base_url: str | None | NotGiven = not_given,
         timeout: float | Timeout | None | NotGiven = not_given,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -210,7 +223,7 @@ class LandingAIADE(SyncAPIClient):
         # Configure a custom httpx client.
         # We provide a `DefaultHttpxClient` class that you can pass to retain the default values we use for `limits`, `timeout` & `follow_redirects`.
         # See the [httpx documentation](https://www.python-httpx.org/api/#client) for more details.
-        http_client: httpx.Client | None = None,
+        http_client: httpx2.Client | None = None,
         # Enable or disable schema validation for data returned by the API.
         # When enabled an error APIResponseValidationError is raised
         # if the API responds with invalid data for the expected schema.
@@ -244,7 +257,7 @@ class LandingAIADE(SyncAPIClient):
         v1_base_url_was_explicit = is_given(base_url) and base_url is not None
         if is_given(base_url) and base_url is not None:
             # cast required because mypy doesn't understand the type narrowing
-            base_url = cast("str | httpx.URL", base_url)  # pyright: ignore[reportUnnecessaryCast]
+            base_url = cast("str | httpx2.URL", base_url)  # pyright: ignore[reportUnnecessaryCast]
         elif is_given(environment):
             if base_url_env and base_url is not None:
                 raise ValueError(
@@ -330,10 +343,10 @@ class LandingAIADE(SyncAPIClient):
         *,
         apikey: str | None = None,
         environment: Literal["production", "eu", "staging", "dev"] | None = None,
-        base_url: str | httpx.URL | None = None,
+        base_url: str | httpx2.URL | None = None,
         v2_base_url: str | None = None,
         timeout: float | Timeout | None | NotGiven = not_given,
-        http_client: httpx.Client | None = None,
+        http_client: httpx2.Client | None = None,
         max_retries: int | NotGiven = not_given,
         default_headers: Mapping[str, str] | None = None,
         set_default_headers: Mapping[str, str] | None = None,
@@ -383,7 +396,7 @@ class LandingAIADE(SyncAPIClient):
     def classify(
         self,
         *,
-        classes: Iterable[client_classify_params.Class],
+        classes: Union[str, Iterable[client_classify_params.Class]],
         document: Optional[FileTypes] | Omit = omit,
         document_url: Optional[str] | Omit = omit,
         model: Optional[str] | Omit = omit,
@@ -392,7 +405,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ClassifyResponse:
         """
         Classify the pages of a document into classes you define.
@@ -429,7 +442,7 @@ class LandingAIADE(SyncAPIClient):
         """
         body = deepcopy_with_paths(
             {
-                "classes": classes,
+                "classes": _json_form_field(classes, Iterable[client_classify_params.Class]),
                 "document": document,
                 "document_url": document_url,
                 "model": model,
@@ -465,7 +478,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ExtractResponse:
         """
         Extract structured data from Markdown using a JSON schema.
@@ -560,7 +573,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ExtractBuildSchemaResponse:
         """
         Generate a JSON schema from Markdown using AI.
@@ -634,7 +647,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseResponse:
         """
         Parse a document or spreadsheet.
@@ -735,7 +748,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> SectionResponse:
         """
         Section parsed markdown into a hierarchical table of contents.
@@ -794,7 +807,7 @@ class LandingAIADE(SyncAPIClient):
     def split(
         self,
         *,
-        split_class: Iterable[client_split_params.SplitClass],
+        split_class: Union[str, Iterable[client_split_params.SplitClass]],
         markdown: Union[FileTypes, str, None] | Omit = omit,
         markdown_url: Optional[str] | Omit = omit,
         model: Optional[str] | Omit = omit,
@@ -804,7 +817,7 @@ class LandingAIADE(SyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> SplitResponse:
         """
         Split classification for documents.
@@ -844,7 +857,7 @@ class LandingAIADE(SyncAPIClient):
         original_markdown_url = markdown_url
         body = deepcopy_with_paths(
             {
-                "split_class": split_class,
+                "split_class": _json_form_field(split_class, Iterable[client_split_params.SplitClass]),
                 "markdown": markdown,
                 "markdown_url": markdown_url,
                 "model": model,
@@ -876,7 +889,7 @@ class LandingAIADE(SyncAPIClient):
         err_msg: str,
         *,
         body: object,
-        response: httpx.Response,
+        response: httpx2.Response,
     ) -> APIStatusError:
         if response.status_code == 400:
             return _exceptions.BadRequestError(err_msg, response=response, body=body)
@@ -915,7 +928,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         *,
         apikey: str | None = None,
         environment: Literal["production", "eu", "staging", "dev"] | NotGiven = not_given,
-        base_url: str | httpx.URL | None | NotGiven = not_given,
+        base_url: str | httpx2.URL | None | NotGiven = not_given,
         v2_base_url: str | None | NotGiven = not_given,
         timeout: float | Timeout | None | NotGiven = not_given,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -924,7 +937,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         # Configure a custom httpx client.
         # We provide a `DefaultAsyncHttpxClient` class that you can pass to retain the default values we use for `limits`, `timeout` & `follow_redirects`.
         # See the [httpx documentation](https://www.python-httpx.org/api/#asyncclient) for more details.
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         # Enable or disable schema validation for data returned by the API.
         # When enabled an error APIResponseValidationError is raised
         # if the API responds with invalid data for the expected schema.
@@ -958,7 +971,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         v1_base_url_was_explicit = is_given(base_url) and base_url is not None
         if is_given(base_url) and base_url is not None:
             # cast required because mypy doesn't understand the type narrowing
-            base_url = cast("str | httpx.URL", base_url)  # pyright: ignore[reportUnnecessaryCast]
+            base_url = cast("str | httpx2.URL", base_url)  # pyright: ignore[reportUnnecessaryCast]
         elif is_given(environment):
             if base_url_env and base_url is not None:
                 raise ValueError(
@@ -1044,10 +1057,10 @@ class AsyncLandingAIADE(AsyncAPIClient):
         *,
         apikey: str | None = None,
         environment: Literal["production", "eu", "staging", "dev"] | None = None,
-        base_url: str | httpx.URL | None = None,
+        base_url: str | httpx2.URL | None = None,
         v2_base_url: str | None = None,
         timeout: float | Timeout | None | NotGiven = not_given,
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         max_retries: int | NotGiven = not_given,
         default_headers: Mapping[str, str] | None = None,
         set_default_headers: Mapping[str, str] | None = None,
@@ -1097,7 +1110,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
     async def classify(
         self,
         *,
-        classes: Iterable[client_classify_params.Class],
+        classes: Union[str, Iterable[client_classify_params.Class]],
         document: Optional[FileTypes] | Omit = omit,
         document_url: Optional[str] | Omit = omit,
         model: Optional[str] | Omit = omit,
@@ -1106,7 +1119,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ClassifyResponse:
         """
         Classify the pages of a document into classes you define.
@@ -1143,7 +1156,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         """
         body = deepcopy_with_paths(
             {
-                "classes": classes,
+                "classes": _json_form_field(classes, Iterable[client_classify_params.Class]),
                 "document": document,
                 "document_url": document_url,
                 "model": model,
@@ -1179,7 +1192,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ExtractResponse:
         """
         Extract structured data from Markdown using a JSON schema.
@@ -1275,7 +1288,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ExtractBuildSchemaResponse:
         """
         Generate a JSON schema from Markdown using AI.
@@ -1349,7 +1362,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> ParseResponse:
         """
         Parse a document or spreadsheet.
@@ -1450,7 +1463,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> SectionResponse:
         """
         Section parsed markdown into a hierarchical table of contents.
@@ -1509,7 +1522,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
     async def split(
         self,
         *,
-        split_class: Iterable[client_split_params.SplitClass],
+        split_class: Union[str, Iterable[client_split_params.SplitClass]],
         markdown: Union[FileTypes, str, None] | Omit = omit,
         markdown_url: Optional[str] | Omit = omit,
         model: Optional[str] | Omit = omit,
@@ -1519,7 +1532,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> SplitResponse:
         """
         Split classification for documents.
@@ -1559,7 +1572,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         original_markdown_url = markdown_url
         body = deepcopy_with_paths(
             {
-                "split_class": split_class,
+                "split_class": _json_form_field(split_class, Iterable[client_split_params.SplitClass]),
                 "markdown": markdown,
                 "markdown_url": markdown_url,
                 "model": model,
@@ -1591,7 +1604,7 @@ class AsyncLandingAIADE(AsyncAPIClient):
         err_msg: str,
         *,
         body: object,
-        response: httpx.Response,
+        response: httpx2.Response,
     ) -> APIStatusError:
         if response.status_code == 400:
             return _exceptions.BadRequestError(err_msg, response=response, body=body)

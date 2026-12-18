@@ -2,7 +2,7 @@
 
 The public `client.v2.build_schema(...)` method and `client.v2.build_schema_jobs`
 resource were soft-hidden; the implementation and types are retained internally.
-These assertions ensure a future spec-sync wiring change cannot silently
+These assertions ensure a future change to the generated wiring cannot silently
 re-expose the surface. V1 `client.extract_build_schema` is intentionally kept.
 """
 

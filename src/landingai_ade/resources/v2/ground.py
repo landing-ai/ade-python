@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Union, Mapping
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from ._base import V2ResourceMixin
@@ -48,7 +48,7 @@ class GroundResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2GroundResult:
         """Map extracted fields to the document blocks they were quoted from against
         the V2 (ADE) `/v2/ground` endpoint (JSON body).
@@ -99,7 +99,7 @@ class AsyncGroundResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2GroundResult:
         """Async mirror of `GroundResource.run`. See there for full documentation."""
         body = _build_ground_body(extraction_metadata, structure)

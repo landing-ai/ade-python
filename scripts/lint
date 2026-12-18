@@ -6,14 +6,17 @@ cd "$(dirname "$0")/.."
 
 if [ "$1" = "--fix" ]; then
   echo "==> Running lints with --fix"
-  rye run fix:ruff
+  uv run ruff check --fix .
 else
   echo "==> Running lints"
-  rye run lint
+  uv run ruff check .
+  # Formatting is checked, not just linted: `ruff check` does not enforce layout, so
+  # unformatted code used to merge and then show up as an unrelated hunk in the next
+  # PR whose workflow runs `./scripts/format` (see the `_base_client.py` noise in #156).
+  # Run `./scripts/format` to fix.
+  uv run ruff format --check .
+  ./scripts/typecheck
 fi
 
-echo "==> Checking client.v2 routes against the spec snapshot"
-./scripts/spec-sync/check-v2-paths.sh specs/v2-aide.json src/landingai_ade/resources/v2
-
 echo "==> Making sure it imports"
-rye run python -c 'import landingai_ade'
+uv run python -c 'import landingai_ade'

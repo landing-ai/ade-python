@@ -12,6 +12,7 @@ from ...types.v2 import (
     JobStatus,
     V2ExtractResult,
     V2ParseResponse,
+    V2RecipeRunResult,
     V2BuildSchemaResponse,
 )
 
@@ -19,6 +20,7 @@ __all__ = [
     "normalize_parse_job",
     "normalize_extract_job",
     "normalize_build_schema_job",
+    "normalize_recipe_job",
 ]
 
 
@@ -44,6 +46,12 @@ def _metadata(value: object) -> Optional[Dict[str, object]]:
     if isinstance(value, Mapping):
         return dict(cast(Dict[str, object], value))
     return None
+
+
+def _pending_reason(value: object) -> Optional[str]:
+    # Present only while a `processing` job is waiting (e.g. `rate_limited`); a
+    # missing key and an explicit null both mean "not waiting".
+    return value if isinstance(value, str) else None
 
 
 def _status(raw: Mapping[str, Any]) -> JobStatus:
@@ -115,6 +123,7 @@ def normalize_extract_job(raw: Mapping[str, Any]) -> Job:
         completed_at=_ts(raw.get("completed_at")),
         progress=_progress(raw.get("progress")),
         result=result,
+        pending_reason=_pending_reason(raw.get("pending_reason")),
         error=error,
         metadata=_metadata(raw.get("metadata")),
         raw=dict(raw),
@@ -134,6 +143,33 @@ def normalize_build_schema_job(raw: Mapping[str, Any]) -> Job:
         err = cast(Dict[str, Any], err)
         error = JobError(code=err.get("code"), message=err.get("message"))
     elif raw.get("failure_reason"):  # build-schema *list* uses failure_reason
+        error = JobError(message=str(raw["failure_reason"]))
+
+    return Job(
+        job_id=str(raw["job_id"]),
+        status=status,
+        created_at=_ts(raw.get("created_at")),
+        completed_at=_ts(raw.get("completed_at")),
+        progress=_progress(raw.get("progress")),
+        result=result,
+        error=error,
+        raw=dict(raw),
+    )
+
+
+def normalize_recipe_job(raw: Mapping[str, Any]) -> Job:
+    status = _status(raw)
+    payload = raw.get("result")
+    # Build leniently (like the other job normalizers) so an unexpected field in
+    # the result doesn't fail construction.
+    result = V2RecipeRunResult.construct(**cast(Dict[str, Any], payload)) if isinstance(payload, Mapping) else None
+
+    error = None
+    err = raw.get("error")
+    if isinstance(err, Mapping):
+        err = cast(Dict[str, Any], err)
+        error = JobError(code=err.get("code"), message=err.get("message"))
+    elif raw.get("failure_reason"):  # the recipe job *list* uses failure_reason
         error = JobError(message=str(raw["failure_reason"]))
 
     return Job(

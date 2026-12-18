@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-import httpx
+import httpx2
 import pytest
 
 from landingai_ade import LandingAIADE, AsyncLandingAIADE
@@ -72,7 +72,7 @@ class TestUserAgentGrammar:
         assert parsed.get("os") and parsed.get("arch")
         # Runtime + HTTP-lib key/value tokens.
         assert parsed.get("python")
-        assert parsed.get("httpx")
+        assert parsed.get("httpx2")
 
     def test_platform_comment_shape(self) -> None:
         # Exactly two space-separated words, no `;`/`,` — the only shape the
@@ -128,7 +128,7 @@ class TestNeverFailsARequest:
         assert build_user_agent().startswith("ade-python/")
 
 
-def _request_headers(client: LandingAIADE | AsyncLandingAIADE, method: str, url: str) -> httpx.Headers:
+def _request_headers(client: LandingAIADE | AsyncLandingAIADE, method: str, url: str) -> httpx2.Headers:
     return client._build_request(FinalRequestOptions(method=method, url=url)).headers
 
 

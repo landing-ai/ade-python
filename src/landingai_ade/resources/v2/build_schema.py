@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Type, Tuple, Union, Mapping, Callable, Optional, Sequence, cast
 from typing_extensions import Literal
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from ._base import DEFAULT_WAIT_TIMEOUT, JobList, V2ResourceMixin, poll_until_terminal, apoll_until_terminal
@@ -135,7 +135,7 @@ class BuildSchemaResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2BuildSchemaResponse:
         """Generate or edit a JSON Schema for extraction synchronously against
         `/v2/extract/build-schema`.
@@ -210,7 +210,7 @@ class AsyncBuildSchemaResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> V2BuildSchemaResponse:
         """Async mirror of `BuildSchemaResource.run`. See there for full documentation."""
         md_list, urls_list, prompt_val, schema_val, tier_val, use_multipart = _prepare_build_schema(
@@ -257,7 +257,7 @@ class BuildSchemaJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Create an asynchronous build-schema job against `/v2/extract/build-schema/jobs`.
 
@@ -321,7 +321,7 @@ class BuildSchemaJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Get the current status of an async build-schema job by `job_id`."""
         if not job_id:
@@ -344,7 +344,7 @@ class BuildSchemaJobsResource(V2ResourceMixin, SyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """List async build-schema jobs associated with your API key, newest first."""
         query = {
@@ -410,7 +410,7 @@ class AsyncBuildSchemaJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `BuildSchemaJobsResource.create`. See there for full documentation."""
         md_list, urls_list, prompt_val, schema_val, tier_val, use_multipart = _prepare_build_schema(
@@ -447,7 +447,7 @@ class AsyncBuildSchemaJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> Job:
         """Async mirror of `BuildSchemaJobsResource.get`. See there for full documentation."""
         if not job_id:
@@ -470,7 +470,7 @@ class AsyncBuildSchemaJobsResource(V2ResourceMixin, AsyncAPIResource):
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
         extra_body: Body | None = None,
-        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        timeout: float | httpx2.Timeout | None | NotGiven = not_given,
     ) -> JobList:
         """Async mirror of `BuildSchemaJobsResource.list`. See there for full documentation."""
         query = {

@@ -1,35 +1,21 @@
 ## Setting up the environment
 
-### With Rye
-
-We use [Rye](https://rye.astral.sh/) to manage dependencies because it will automatically provision a Python environment with the expected Python version. To set it up, run:
+We use [uv](https://docs.astral.sh/uv/) to manage dependencies because it will automatically provision a Python environment with the version in `.python-version`. [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```sh
 $ ./scripts/bootstrap
 ```
 
-Or [install Rye manually](https://rye.astral.sh/guide/installation/) and run:
+which runs `uv sync --locked --all-extras`. After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
-```sh
-$ rye sync --all-features
-```
-
-You can then run scripts using `rye run python script.py` or by activating the virtual environment:
+You can then run scripts using `uv run python script.py` or by activating the virtual environment:
 
 ```sh
 # Activate the virtual environment - https://docs.python.org/3/library/venv.html#how-venvs-work
 $ source .venv/bin/activate
 
-# now you can omit the `rye run` prefix
+# now you can omit the `uv run` prefix
 $ python script.py
-```
-
-### Without Rye
-
-Alternatively if you don't want to install `Rye`, you can stick with the standard `pip` setup by ensuring you have the Python version specified in `.python-version`, create a virtual environment however you desire and then install dependencies using this command:
-
-```sh
-$ pip install -r requirements-dev.lock
 ```
 
 ## Modifying/Adding code
@@ -40,13 +26,6 @@ All code in the repository can be edited directly, like any other codebase.
 Please use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR
 titles (`feat:`, `fix:`, `chore:`, …) — the release changelog is grouped by these prefixes.
 
-Releases are cut manually, and by QA rather than by a repo maintainer: once they have validated
-merged `main` against staging and the API has reached production, they run the **Release** workflow
-(Actions → Release → Run workflow) and choose the version bump (patch / minor / major). The workflow
-lands a
-`release: x.y.z` commit on `main` (version stamping + changelog), tags it, and creates the GitHub
-Release — which triggers publishing. Ordinary PR merges never trigger a release.
-
 ## Adding and running examples
 
 Files in the `examples/` directory can be freely edited or added to.
@@ -54,7 +33,7 @@ Files in the `examples/` directory can be freely edited or added to.
 ```py
 # add an example to examples/<your-example>.py
 
-#!/usr/bin/env -S rye run python
+#!/usr/bin/env -S uv run python
 …
 ```
 
@@ -81,7 +60,7 @@ Building this package will create two files in the `dist/` directory, a `.tar.gz
 To create a distributable version of the library, all you have to do is run this command:
 
 ```sh
-$ rye build
+$ uv build
 # or
 $ python -m build
 ```
@@ -115,149 +94,10 @@ To format and fix all ruff issues automatically:
 $ ./scripts/format
 ```
 
-## Publishing and releases
+## Releases
 
-Changes made to this repository via the automated release PR pipeline should publish to PyPI automatically. If
-the changes aren't made through the automated pipeline, you may want to make releases manually.
-
-### Publish with a GitHub workflow
-
-You can release to package managers by using [the `Publish PyPI` GitHub action](https://www.github.com/landing-ai/ade-python/actions/workflows/publish-pypi.yml). This requires a setup organization or repository secret to be set up.
-
-### Publish manually
-
-If you need to manually release a package, you can run the `bin/publish-pypi` script with a `PYPI_TOKEN` set on
-the environment.
-
-## Spec-sync pipeline
-
-**Day-to-day operation** — which Slack channel carries the drift alerts, what to do when new drift
-lands behind an open sync PR, and the QA/release handoff after merge — is in
-[docs/spec-sync-runbook.md](./docs/spec-sync-runbook.md). This section describes the mechanism.
-
-The SDK tracks the live ADE OpenAPI spec automatically via `.github/workflows/spec-sync.yml`
-(hourly cron + manual `workflow_dispatch`). It is driven by the **staging** spec; releases gate on
-the **production** API ("staging in, production out") — concretely the production e2e suite that
-`release.yml` runs before anything is stamped or tagged. The route-level variant of that idea,
-`scripts/spec-sync/release-gate.sh` (every route in the staging snapshot must exist in the
-production spec), is committed but **not wired** into `release.yml` — deferred, and the runbook's
-"Known gaps" explains what to fix before wiring it.
-
-It runs **two independent loops** (one job each): the **V1** loop tracks the V1 spec against
-`specs/v1-ade.json`, and the **V2** loop tracks the full V2 customer spec aide publishes to
-`https://ade-specs.s3.amazonaws.com/v2/staging/openapi.json` against `specs/v2-aide.json` on a
-separate `spec-sync/v2` branch. Both reuse the same scripts. (The gateway's own `/openapi.json`
-serves only the documented subset, so it is not the V2 drift source; the V2 *API* the SDK calls
-is `api.ade.[env]`.)
-
-On each run a loop fetches and normalizes its live spec (`scripts/spec-sync/fetch-normalize.sh`) and
-diffs it against its committed snapshot (`scripts/spec-sync/check-drift.sh`). For the V1 loop, staging auto-reclaims
-and must be booked, so an unavailable spec source (an unbooked cluster 404s, or the host stops
-answering) is treated as an expected no-op — the run ends cleanly with no PR and no Slack alert, and
-the next run picks up drift once staging is booked. The V2 loop reads a published S3 artifact that
-does not depend on staging being booked, so an unavailable V2 source fails and alerts. A reachable source that returns an error status
-(401/403/5xx) or an empty/invalid spec still fails loudly and alerts. On drift it opens one PR with
-two attributed commits (paths shown for V1; the V2 loop uses the `v2-aide`/`v2_models` equivalents):
-
-1. **Mechanical** — updated `specs/v1-ade.json` snapshot plus regenerated *reference* models in
-   `specs/_generated/v1_models.py` (`scripts/spec-sync/gen-models.sh`, `datamodel-code-generator`).
-   These reference models are an input for the AI step and for review — they are **not** shipped and
-   do **not** replace `src/landingai_ade/types/*`.
-2. **AI** — `anthropics/claude-code-action` (automation mode) wires the resources, methods, param
-   types, tests, and docs from the spec diff, following existing conventions. Every AI step pins
-   `--model "claude-opus-5[1m]"` (the same pin as `ade-typescript`); left unpinned, the action
-   floats with whatever Claude Code release it ships, and the two SDKs silently diverge. Right after
-   each AI step the run prints the agent's tool calls — tool name and argument names only, no
-   values — to the step log (a `jq` filter held in the workflow's top-level `env`), and the commit
-   step prints `git diff --cached --stat`, so what the agent did and changed can be audited after
-   the fact. No agent-controlled value is logged: the spec is untrusted input, and a prompt-injected
-   agent could encode a credential into narration or a file path and carry it past secret masking.
-
-Every spec-sync PR (and any PR to `main`) must pass `.github/workflows/pr-gates.yml` and the CI
-`lint` job, which includes:
-
-- **check-v2-paths** (`scripts/spec-sync/check-v2-paths.sh`, identical in both SDK repos; run by
-  `./scripts/lint` and inside the spec-sync run's own lint step so the AI repair pass sees it) —
-  cross-checks the URL paths the `client.v2` resources use against `specs/v2-aide.json` in both
-  directions. Forward: every `/vN/` literal in the V2 resources must be a `/v2/*` spec route (or the
-  hidden build-schema surface) — a `/v1/*` route is reported as out of scope, a missing one as not
-  in the spec; in #153 the AI pass rewrote the gateway's new `/v1/classify` and `/v1/split` routes
-  as `client.v2.classify`/`split` hitting non-existent `/v2/classify`/`/v2/split` (404 on staging).
-  Reverse: every `/v2/*` spec route outside the not-auto-wired `/v2/workflow*` namespace must be
-  *sent* at a `_v2_url(...)` call site — a docstring mention does not count.
-
-- **surface-lock** (`scripts/spec-sync/surface-lock.sh`, `griffe`) — baseline is the **last release
-  tag**, so any change to *released* public surface fails mechanically. Merged-but-unreleased surface
-  stays mutable.
-- **contract-tests** — `tests/contract` (marker `contract`) run against staging when
-  `LANDINGAI_ADE_STAGING_APIKEY` is set; skipped otherwise. Because this job executes the
-  AI-authored commit's code with the staging key in env, it is gated behind the protected
-  `spec-sync-contract` environment (required reviewer) so the key is only exposed after a human has
-  inspected the diff — configure required reviewers on that environment in repo Settings.
-
-Spec-sync PRs are AI-drafted and **require human review** before merge.
-
-**Secrets required:** `SPEC_SYNC_TOKEN` (a fine-grained PAT scoped to this repo with
-`Contents: Read and write` and `Pull requests: Read and write`), `ANTHROPIC_API_KEY`, and
-`LANDINGAI_ADE_STAGING_APIKEY`. `SPEC_SYNC_TOKEN` must **not** be the default `GITHUB_TOKEN`:
-pushes and PRs authored by `GITHUB_TOKEN` do not trigger the gate workflows (GitHub
-anti-recursion), so the gates would never run on the sync PR. A GitHub App installation token
-(org-owned) is the cleaner long-term choice and can replace the PAT without other workflow
-changes.
-
-**V2 status:** the V2 loop is **implemented** (the `spec-sync-v2` job + `specs/v2-aide.json` +
-`specs/_generated/v2_models.py`). Its baseline is the full current spec, so it ships live but quiet
-and fires only on a future real change; `/v2/workflow` is intentionally deferred (kept in the
-baseline, excluded in the AI prompt, and excluded from the reverse check in `check-v2-paths.sh`). Its AI step is
-hardened beyond V1's — no shell, and a product-code allowlist enforced before formatting/staging
-(see `.github/workflows/spec-sync.yml`).
-
-**V2 scope:** `client.v2` is backed by the spec's `/v2/*` routes **only**. The AIDE spec also
-carries `/v1/*` compatibility routes (`/v1/ade/*`, `/v1/classify`, `/v1/split`, …); those are the V1
-surface and are never wired into `client.v2` — the AI prompt says so, and `check-v2-paths` rejects
-any wired path the snapshot does not have, so a `/v1/*` route can no longer be "translated" into a
-`/v2/*` one. A new `/v1/*` route in the V2 spec is therefore expected to produce a PR that wires
-only the in-scope `/v2/*` changes (if any) and mentions the unwired routes in its description.
-
-**V2 request fields — no gate, compare by hand.** The same rule applies one level down: `client.v2`
-sends the **top-level** properties of an operation's `requestBody`, a field the spec declares inside
-a nested object is not a top-level field, and a top-level field on a `/v1/*` operation is not a
-`/v2` field however familiar its name. The encrypted-PDF password is the live example — declared at
-`options.password` on `/v2/parse*` and nowhere else, while `/v1/ade/parse*` in the *same* spec
-declares a top-level `password`. Both SDKs nevertheless expose two hand-written top-level
-conveniences that fold into nested fields, and these must stay identical in `ade-python` and
-`ade-typescript`:
-
-- `password` on `/v2/parse` and `/v2/parse/jobs` → `options.password`. When a caller supplies both,
-  an explicit `options["password"]` **wins**, an explicit `None` included (`None` means "no
-  password"). Coerce `options` through a helper that requires a mapping: `dict(json.loads(x))`
-  accepts any pair-sequence, so `'[["password", "sneaky"]]'` silently becomes the options dict and
-  its key beats the caller's own kwarg. `ade-typescript` carries the mirror-image trap — there
-  `{password: undefined}` is how JS spells "absent" and `JSON.stringify` drops the key, so testing
-  key *presence* rather than value would suppress the shorthand **and** send no password at all.
-- `strict` and `grounding` on `/v2/extract` and `/v2/extract/jobs` → `options.strict` and
-  `options.grounding`. No conflict is possible — neither SDK exposes `options` on extract, so the
-  shorthands are the only way to reach those fields. If either SDK ever exposes it, that becomes a
-  real tie-break and needs a rule here first. Three rules bind both repos: both shorthands fold into
-  the **same** `options` object, so build it once and attach it once (a per-shorthand
-  `body["options"] = {...}` drops whichever landed first); coerce with `bool()` / `Boolean()` rather
-  than truthiness, because `grounding=False` is the only value that flag is ever passed; and an
-  omitted or `None`/`undefined` value leaves its key out so the server default applies (`strict`
-  false, `grounding` true), with `options` omitted entirely when neither is given.
-
-  `grounding` was wired in both SDKs together, at the API owners' request, after three snapshots of
-  arriving/being dropped/being re-added while unwired (it skips the grounding stage, so every
-  `extraction_metadata` leaf comes back with `ranges: null`). It is a Preview flag: it reached
-  staging ahead of production, and with grounding off the `extraction` itself can differ slightly
-  from a grounded run.
-
-**Nothing in CI checks this** — `check-v2-paths` covers routes only, and a hand-written alias is not
-spec-derived, so neither repo's CI can see the other's choice. A PR that adds or touches a top-level
-param which is *not* in the spec's top-level `requestBody` properties has to be diffed against the
-other repo by hand: precedence, `None`/`undefined` handling, and whether either SDK sends the value
-twice. That comparison is exactly what did not happen before #160 / `ade-typescript#121`
-— the two SDKs picked opposite tie-breaks and one call sent a different password per language, which
-surfaced only as a 422 `encrypted_pdf_wrong_password` naming no cause.
-
-The same pipeline shape ports to `ade-typescript` with `openapi-typescript` (mechanical) and
-`api-extractor` (surface-lock), tracked separately.
+LandingAI maintainers cut releases. Each release arrives in
+[landing-ai/ade-python](https://github.com/landing-ai/ade-python) as a single `Release x.y.z` commit with
+its tag and GitHub Release, and the GitHub Release publishes the package to PyPI through
+`publish-pypi.yml`. Because `main` there only moves by release commits, pull requests to that repository are
+not merged directly: a maintainer applies an accepted change, and it ships in the next release.

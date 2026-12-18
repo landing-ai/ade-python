@@ -43,6 +43,17 @@ async def test_async_tuple_input() -> None:
     assert result == IsList(IsTuple("file", IsTuple("README.md", IsBytes())))
 
 
+def test_tuple_with_path_content_reads_the_file() -> None:
+    result = to_httpx_files([("file", ("named.md", readme_path, "text/markdown"))])
+    assert result == IsList(IsTuple("file", IsTuple("named.md", IsBytes(), "text/markdown")))
+
+
+@pytest.mark.asyncio
+async def test_async_tuple_with_path_content_reads_the_file() -> None:
+    result = await async_to_httpx_files([("file", ("named.md", readme_path))])
+    assert result == IsList(IsTuple("file", IsTuple("named.md", IsBytes())))
+
+
 def test_string_allowed() -> None:
     # Strings are now allowed and should be converted to bytes
     result = to_httpx_files(
